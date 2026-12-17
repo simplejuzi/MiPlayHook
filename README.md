@@ -1,0 +1,105 @@
+# MiPlayHook
+
+在 ColorOS 的系统「媒体输出」面板里直接使用小米妙播（MiPlay）音箱/电视的 LSPosed 模块 + 宿主 App。
+
+## 原作者与来源（必须保留）
+
+- **原作者**：JasirVoriya（GitHub）
+- **原仓库**：<https://github.com/JasirVoriya/cozyting>
+- **原项目**：窝爱听 / CozyTing
+- **原项目许可**：GNU AGPL-3.0-only
+
+本项目**内置并复用**了 CozyTing 的以下部分，所有协议核心与采集 helper 都来自上游，不是本仓库原创：
+
+- `lib/arm64-v8a/libcozyting_core.so` —— MiPlay 协议核心
+- `assets/helper.jar` —— 上游 `com.cozyting.app.capture.shell.ShellAudioHelperMain` 等采集 helper 类（从 CozyTing APK 的 `classes.dex` 提取）
+- 协议调用、发现 JSON 解析、AAC 采集流程参考其源码
+
+上游源码：<https://github.com/JasirVoriya/cozyting>  
+本项目自身代码同样以 **AGPL-3.0-only** 发布，详见 `LICENSE`、`NOTICE.md`。
+
+## 适用系统环境
+
+| 项 | 要求 |
+|---|---|
+| 手机系统 | **ColorOS 17**（OPPO / 一加 / realme），已在 OnePlus 设备实测 |
+| 架构 | arm64-v8a |
+| Android | 10+（minSdk 29） |
+| Root | Magisk 或 KernelSU，需能 `su` |
+| 框架 | LSPosed，需支持 libxposed API 101/102（如 LSPosed 2.x） |
+| 作用域 | `com.android.systemui` |
+| 网络 | 手机与接收端在同一 Wi-Fi / 局域网 |
+| 接收端 | 支持 MiPlay 的小米/Redmi 音箱、声明 MiPlay 的小米电视 |
+
+**当前不支持**：小米 HyperOS/MIUI、vivo OriginOS、华为 EMUI、三星 One UI、Pixel AOSP 等其它 ROM（hook 依赖 ColorOS 的 SystemUI 类）；其它 ColorOS 版本未验证；32 位设备不支持。
+
+接收端兼容性参考 CozyTing 的 `docs/COMPATIBILITY.md`（例如小米音箱 L17A 单台可用，小爱音箱 Pro LX06 部分可用/多台存在已知问题，其它型号待社区实测）。本项目不实现 DLNA / AirPlay / Google Cast。
+
+## 功能（v0.11.0）
+
+1. **系统媒体输出面板注入**：本机 + 真实 MiPlay 设备与原生「扬声器」在同一个可滚动列表；图标按类型自动区分（手机/音箱/电视）
+2. **播放控制条**：上一首 / 播放暂停 / 下一首（走系统活跃媒体会话的 `MediaController`，透明背景）
+3. **设备发现**：后台调用 `discoverJsonEx`（mDNS）；面板打开时立即刷新，空闲时降低频率；结果缓存
+4. **投送**：选择设备 → root 采集 helper（AudioPolicy 全局媒体或单 App）→ AAC-LC 256kbps → 协议核心推流；采集时静音本机
+5. **本机切换**：点「本机」或系统原生扬声器/蓝牙行 → 停止投送并恢复手机输出
+6. **按 App 隔离采集**：从面板的 MediaController 取得当前媒体包名，按 UID 采集（失败自动回退全局媒体）
+7. **音量键映射**：投送时 hook SystemUI 音量控制器，把硬件音量键/系统音量条的变化同步给妙播设备
+8. **多设备**：长按设备行加入/移出组合（核心支持多接收端）
+9. **断线重连**：helper 心跳/PCM 中断后 30 秒内最多重连 2 次
+10. **省电**：面板关闭且未投送时延长发现间隔（20 秒）；投送时持有 WifiLock；状态变化用广播即时推送，轮询放宽到 6 秒
+11. **播放状态联动**：媒体暂停时停止推流并暂停设备，恢复播放时自动续流
+12. **引导设置页**：通知权限 → 忽略电池优化 → Root 权限 → LSPosed 模块检测 → 启动服务；前 4 步全过前第 5 步禁用
+13. **自动启动**：完成引导后 `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` 自动启动前台服务；App 打开或 Provider 被调用时也会按需拉起
+14. **安全**：Provider 校验调用方 UID（只允许自身 / system / SystemUI / root）
+15. **完全内置**：不需要安装窝爱听，也不依赖外部 cozyting.apk（helper 已打进 assets）
+16. **重启系统界面**：App 内一键 `kill $(pidof com.android.systemui)`，用于更新模块后重载
+
+## 安装 / 使用
+
+1. 安装构建好的 APK（或 Releases 中的 APK）
+2. LSPosed 中启用 **MiPlayHook**，作用域勾选 `com.android.systemui`
+3. 打开 App，按顺序完成 5 步引导；前 4 步通过后会自动启动后台服务
+4. 重启手机或点 App 内「重启系统界面」让模块生效（更新模块后必须重载 SystemUI）
+5. 在任意音乐 App 播放歌曲 → 下拉控制中心 → 媒体卡片 → 输出设备
+
+首次投送时会弹出 Magisk root 授权，允许即可。
+
+## 构建
+
+需要：
+
+- JDK 17
+- Android platform `android.jar`（本项目使用 API 30）
+- libxposed API 101 的 `classes.jar`（来自 `io.github.libxposed:api:101.0.1` 的 AAR）
+- androidx `recyclerview`、`core`、`customview` 的 classes.jar（本项目用 recyclerview 1.3.2、core 1.12.0、customview 1.0.0）
+- R8 / D8 jar
+- Android build-tools 的 `aapt`、`zipalign`、`apksigner`
+
+```bash
+export ANDROID_JAR=/path/to/android.jar
+export LIBXPOSED_JAR=/path/to/libxposed-api-classes.jar
+export RV_JAR=/path/to/recyclerview-classes.jar
+export CORE_JAR=/path/to/core-classes.jar
+export CUSTOMVIEW_JAR=/path/to/customview-classes.jar
+export R8_JAR=/path/to/r8.jar
+export KEYSTORE=/path/to/release.keystore KEY_ALIAS=hook KEYSTORE_PASS=yourpass
+bash scripts/build.sh
+```
+
+`assets/helper.jar` 重新生成方法见 `scripts/make-helper.sh`（需要上游 CozyTing APK）。
+`lib/arm64-v8a/libcozyting_core.so` 来自上游 CozyTing APK 的 `lib/arm64-v8a/`。
+
+## 已知限制
+
+- 仅适配 ColorOS 17；其它系统/其它 ColorOS 版本需要另写适配，升级可能失效
+- 采集依赖 root
+- 音量键映射依赖 ColorOS 17 的 `VolumeDialogControllerImpl.onVolumeChangedW`，其它版本可能无效
+- 单 App 采集依赖面板能提供 MediaController；没有时回退全局媒体
+- 多设备同步、真实音箱全流程尚未在本仓库内做完整真机验证
+- 目标 targetSdk 为 30；升级到 Android 14+ 需要补前台服务类型等规则
+- 依赖的 CozyTing core/helper 为 AGPL-3.0，对外分发需遵守 AGPL 的开源义务
+
+## 许可
+
+GNU Affero General Public License v3.0 only —— 见 `LICENSE`。  
+由于本项目包含/依赖 CozyTing（AGPL-3.0-only）的代码与二进制，分发时必须提供完整的对应源代码并保留原作者署名与许可声明。

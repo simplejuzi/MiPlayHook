@@ -1,0 +1,5 @@
+build/
+assets/merge.dex
+MiPlayHook-release.apk
+*.keystore
+local.properties

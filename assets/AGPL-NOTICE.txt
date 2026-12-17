@@ -1,0 +1,9 @@
+MiPlayHook bundles components derived from CozyTing (窝爱听)
+https://github.com/JasirVoriya/cozyting , licensed under GNU AGPL-3.0-only.
+
+Bundled parts:
+- assets/helper.jar   (CozyTing capture shell helper classes)
+- lib/arm64-v8a/libcozyting_core.so (CozyTing MiPlay protocol core)
+
+If you redistribute this application, you must comply with AGPL-3.0:
+provide the corresponding source code of these components.
