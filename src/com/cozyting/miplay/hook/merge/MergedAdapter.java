@@ -63,6 +63,7 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     private volatile MediaController controller;
     private volatile int lastPlayState = -100;
     private int volume = 50;
+    private volatile boolean casting = false;
     private long lastVolumeAt = 0;
     private volatile boolean pollActive = false;
     private boolean receiverRegistered = false;
@@ -227,9 +228,9 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                     if (!dup) nd.add(new Dev(id, name, k));
                 }
             }
-            boolean casting = o.optBoolean("casting", false);
+            final boolean cNow = o.optBoolean("casting", false);
             final Set<String> sel = new HashSet<String>();
-            if (casting) {
+            if (cNow) {
                 JSONArray act = o.optJSONArray("activeIps");
                 if (act != null) {
                     for (int i = 0; i < act.length(); i++) {
@@ -245,13 +246,15 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             final int vol = o.optInt("volume", volume);
             main.post(new Runnable() {
                 @Override public void run() {
-                    boolean changed = !same(devices, nd) || !selectedIds.equals(sel) || volume != vol;
+                    boolean changed = !same(devices, nd) || !selectedIds.equals(sel)
+                            || volume != vol || casting != cNow;
                     if (changed) {
                         devices.clear();
                         devices.addAll(nd);
                         selectedIds.clear();
                         selectedIds.addAll(sel);
                         volume = vol;
+                        casting = cNow;
                         notifyDataSetChanged();
                     }
                 }
@@ -271,7 +274,7 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     }
 
     @Override public int getItemCount() {
-        return base.getItemCount() + 1 + devices.size();
+        return base.getItemCount() + 1 + devices.size() + (casting ? 1 : 0);
     }
 
     @Override public int getItemViewType(int position) {
@@ -292,10 +295,18 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     @Override public void onBindViewHolder(RecyclerView.ViewHolder holder, int position) {
         int bc = base.getItemCount();
         if (position == 0) { ((TransportHolder) holder).bind(); return; }
-        if (position <= bc) { base.onBindViewHolder(holder, position - 1); return; }
+        if (position <= bc) {
+            base.onBindViewHolder(holder, position - 1);
+            attachNativeTapStop(holder.itemView);
+            return;
+        }
         int e = position - bc - 1;
-        Dev d = devices.get(e);
-        ((DeviceHolder) holder).bind(d.name, d.id, d.kind, selectedIds.contains(d.id));
+        if (e < devices.size()) {
+            Dev d = devices.get(e);
+            ((DeviceHolder) holder).bind(d.name, d.id, d.kind, selectedIds.contains(d.id));
+        } else {
+            ((DeviceHolder) holder).bind("切回本机", "this", ICON_PHONE, selectedIds.contains("this"));
+        }
     }
 
     @Override public void onViewRecycled(RecyclerView.ViewHolder holder) {
@@ -401,13 +412,17 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 });
             } else {
                 root.setOnTouchListener(null);
-                root.setOnLongClickListener(new View.OnLongClickListener() {
-                    @Override public boolean onLongClick(View v) {
-                        toggleGroup(id);
-                        Toast.makeText(context, "已切换多设备组合", Toast.LENGTH_SHORT).show();
-                        return true;
-                    }
-                });
+                if ("this".equals(id)) {
+                    root.setOnLongClickListener(null);
+                } else {
+                    root.setOnLongClickListener(new View.OnLongClickListener() {
+                        @Override public boolean onLongClick(View v) {
+                            toggleGroup(id);
+                            Toast.makeText(context, "已切换多设备组合", Toast.LENGTH_SHORT).show();
+                            return true;
+                        }
+                    });
+                }
             }
         }
     }
@@ -464,6 +479,51 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 if (st != lastPlayState) { lastPlayState = st; reportPlayback(st); notifyDataSetChanged(); }
             }
         }, 350);
+    }
+
+    private void attachNativeTapStop(final View v) {
+        final View.OnTouchListener l = new View.OnTouchListener() {
+            private float dx, dy;
+            private long dt;
+
+            @Override public boolean onTouch(View view, MotionEvent ev) {
+                int a = ev.getActionMasked();
+                if (a == MotionEvent.ACTION_DOWN) {
+                    dx = ev.getRawX();
+                    dy = ev.getRawY();
+                    dt = android.os.SystemClock.uptimeMillis();
+                } else if (a == MotionEvent.ACTION_UP) {
+                    long dur = android.os.SystemClock.uptimeMillis() - dt;
+                    double dist = Math.hypot(ev.getRawX() - dx, ev.getRawY() - dy);
+                    if (casting && dur < 350 && dist < dp(context, 10)) {
+                        stopCastFromPanel();
+                    }
+                }
+                return false;
+            }
+        };
+        attachTouchRec(v, l);
+    }
+
+    private void attachTouchRec(View v, View.OnTouchListener l) {
+        v.setOnTouchListener(l);
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                attachTouchRec(g.getChildAt(i), l);
+            }
+        }
+    }
+
+    private void stopCastFromPanel() {
+        worker.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    context.getContentResolver().call(HUB, "stop", null, null);
+                    Log.i(TAG, "native row tapped, stop cast");
+                } catch (Throwable t) { Log.w(TAG, "stop from panel failed", t); }
+            }
+        });
     }
 
     private void requestVolume(final int level, boolean force) {

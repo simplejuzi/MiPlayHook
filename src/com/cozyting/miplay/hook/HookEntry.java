@@ -30,6 +30,7 @@ public class HookEntry extends XposedModule {
     private static String sApkPath;
     private static ClassLoader sHelperLoader;
     private static volatile Context sAppContext;
+    private static volatile Object sSwitchController;
 
     @Override
     public void onModuleLoaded(XposedModuleInterface.ModuleLoadedParam param) {
@@ -124,6 +125,10 @@ public class HookEntry extends XposedModule {
                     @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
                         Object r = chain.proceed();
                         try { requestStopCast(); } catch (Throwable t) { Log.w(TAG, "stop cast request", t); }
+                        try {
+                            Object self = chain.getThisObject();
+                            if (self != null) { sSwitchController = self; reportNativeOutput(self, 350); }
+                        } catch (Throwable t) { Log.w(TAG, "native output report", t); }
                         return r;
                     }
                 });
@@ -198,6 +203,31 @@ public class HookEntry extends XposedModule {
             try { return Class.forName(n, false, cl); } catch (Throwable ignored) {}
         }
         return null;
+    }
+
+    private static void reportNativeOutput(final Object controller, final long delayMs) {
+        if (controller == null) return;
+        final Context c = currentContext();
+        if (c == null) return;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                if (delayMs > 0) {
+                    try { Thread.sleep(delayMs); } catch (InterruptedException e) { return; }
+                }
+                try {
+                    Object dev = call(controller, "getCurrentConnectedMediaDevice");
+                    if (dev == null) return;
+                    Object name = call(dev, "getName");
+                    if (name == null) return;
+                    String s = name.toString();
+                    if (s.isEmpty()) return;
+                    Bundle b = new Bundle();
+                    b.putString("name", s);
+                    c.getContentResolver().call(
+                            Uri.parse("content://com.cozyting.miplay.hook.hub"), "nativeOutput", null, b);
+                } catch (Throwable ignored) {}
+            }
+        }, "miplay-native-output").start();
     }
 
     private static Context currentContext() {
@@ -310,6 +340,11 @@ public class HookEntry extends XposedModule {
             if (rv == null) return;
             Object cur = call(rv, "getAdapter");
             if (cur == null) return;
+            try {
+                Object mctl = getField(cur, "mController");
+                if (mctl != null) sSwitchController = mctl;
+            } catch (Throwable ignored) {}
+            if (sSwitchController != null) reportNativeOutput(sSwitchController, 0);
             if (MERGED.equals(cur.getClass().getName())) {
                 try {
                     Object mc = getField(page, "mediaController");

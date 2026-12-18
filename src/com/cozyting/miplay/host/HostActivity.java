@@ -1,16 +1,19 @@
 package com.cozyting.miplay.host;
 
 import android.app.Activity;
+import android.app.PendingIntent;
 import android.app.NotificationManager;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.content.pm.PackageInstaller;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -34,11 +37,22 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 public class HostActivity extends Activity {
     private static final int REQ_NOTIF = 11;
     private static final String UPSTREAM = "https://github.com/JasirVoriya/cozyting";
+    private static final String GITHUB_REPO = "simplejuzi/MiPlayHook";
+    private static final String REPO_URL = "https://github.com/" + GITHUB_REPO;
+    private static final String UPDATE_API = "https://api.github.com/repos/" + GITHUB_REPO + "/releases/latest";
+    private static final String ACTION_INSTALL_RESULT = "com.cozyting.miplay.hook.INSTALL_RESULT";
 
     private boolean dark;
     private int C_BG, C_CARD, C_TXT, C_SUB, C_BLUE, C_GREEN, C_RED, C_DIS, C_LINE;
@@ -58,7 +72,15 @@ public class HostActivity extends Activity {
     private TextView diagResult;
     private TextView logText;
     private Switch logSwitch;
+    private Switch capSwitch;
     private boolean switchBusy = false;
+    private boolean capBusy = false;
+    private TextView updateStatus;
+    private Button updateCheckBtn;
+    private Button updateDownloadBtn;
+    private volatile String updateUrl = "";
+    private volatile String updateVersion = "";
+    private volatile boolean downloadingUpdate = false;
 
     private static final class Step {
         TextView state;
@@ -137,6 +159,19 @@ public class HostActivity extends Activity {
         showPage(0);
         checkRoot(false);
         schedule();
+        h.postDelayed(new Runnable() {
+            @Override public void run() { checkUpdate(false); }
+        }, 1200);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        try { CastManager.get().setUiVisible(true); } catch (Throwable ignored) {}
+    }
+
+    @Override protected void onPause() {
+        try { CastManager.get().setUiVisible(false); } catch (Throwable ignored) {}
+        super.onPause();
     }
 
     // ---------------- pages ----------------
@@ -229,10 +264,22 @@ public class HostActivity extends Activity {
         restart.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { restartSystemUi(); }
         });
+        Button stopCast = outlineButton("停止投送");
+        stopCast.setTextColor(C_RED);
+        stopCast.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                CastManager.get().stopCast();
+                DiagLog.log("cast", "stop from app");
+                Toast.makeText(HostActivity.this, "已停止投送", Toast.LENGTH_SHORT).show();
+            }
+        });
         LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
-        lp1.rightMargin = dp(8);
+        lp1.rightMargin = dp(6);
         actions.addView(logBtn, lp1);
-        actions.addView(restart, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        lp2.rightMargin = dp(6);
+        actions.addView(restart, lp2);
+        actions.addView(stopCast, new LinearLayout.LayoutParams(0, dp(44), 1f));
         col.addView(actions, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
@@ -316,10 +363,13 @@ public class HostActivity extends Activity {
         });
         c2.addView(link);
         TextView repo = new TextView(this);
-        repo.setText("本模块仓库：\n尚未发布（GitHub 仓库创建后会填入）");
+        repo.setText("本模块仓库：\n" + REPO_URL);
         repo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        repo.setTextColor(C_SUB);
-        repo.setPadding(0, dp(4), 0, dp(4));
+        repo.setTextColor(C_BLUE);
+        repo.setPadding(0, dp(6), 0, dp(4));
+        repo.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openUrl(REPO_URL); }
+        });
         c2.addView(repo);
         c2.addView(smallText("二改说明：本项目由酷安作者「再多多吃一口饭」基于 JasirVoriya 的 "
                 + "CozyTing（https://github.com/JasirVoriya/cozyting）二改开发。"
@@ -327,12 +377,42 @@ public class HostActivity extends Activity {
                 + "引导、日志、播放控制、音量映射等。遵循 AGPL-3.0-only，分发需遵守 AGPL 开源义务。"));
         col.addView(c2);
 
-        Button open = outlineButton("打开上游仓库 GitHub");
+        Button open = outlineButton("打开 GitHub 仓库");
         open.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { openUrl(UPSTREAM); }
+            @Override public void onClick(View v) { openUrl(REPO_URL); }
         });
         col.addView(open, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
+
+        LinearLayout c3 = card();
+        TextView uh = new TextView(this);
+        uh.setText("软件更新");
+        uh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        uh.setTextColor(C_SUB);
+        c3.addView(uh);
+        updateStatus = new TextView(this);
+        updateStatus.setText("启动后会自动检查更新");
+        updateStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        updateStatus.setTextColor(C_TXT);
+        updateStatus.setPadding(0, dp(4), 0, dp(6));
+        c3.addView(updateStatus);
+        LinearLayout urow = new LinearLayout(this);
+        urow.setOrientation(LinearLayout.HORIZONTAL);
+        updateCheckBtn = outlineButton("检查更新");
+        updateCheckBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { checkUpdate(true); }
+        });
+        updateDownloadBtn = outlineButton("下载更新");
+        updateDownloadBtn.setVisibility(View.GONE);
+        updateDownloadBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { startUpdateDownload(); }
+        });
+        LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(0, dp(42), 1f);
+        ulp.rightMargin = dp(6);
+        urow.addView(updateCheckBtn, ulp);
+        urow.addView(updateDownloadBtn, new LinearLayout.LayoutParams(0, dp(42), 1f));
+        c3.addView(urow);
+        col.addView(c3);
         return scrollWrap(col);
     }
 
@@ -395,6 +475,39 @@ public class HostActivity extends Activity {
         swRow.addView(logSwitch);
         swCard.addView(swRow);
         col.addView(swCard);
+
+        LinearLayout capCard = card();
+        LinearLayout capRow = new LinearLayout(this);
+        capRow.setOrientation(LinearLayout.HORIZONTAL);
+        capRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout capLeft = new LinearLayout(this);
+        capLeft.setOrientation(LinearLayout.VERTICAL);
+        TextView capT = new TextView(this);
+        capT.setText("全局媒体采集");
+        capT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        capT.setTextColor(C_TXT);
+        capLeft.addView(capT);
+        TextView capD = new TextView(this);
+        capD.setText("开：所有 App（含抖音）都投送；关：只投送发起投送的 App");
+        capD.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        capD.setTextColor(C_SUB);
+        capLeft.addView(capD);
+        capRow.addView(capLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        capSwitch = new Switch(this);
+        capSwitch.setShowText(false);
+        capSwitch.setChecked(CastManager.get().isGlobalCapture());
+        capSwitch.setThumbTintList(ColorStateList.valueOf(C_BLUE));
+        capSwitch.setTrackTintList(ColorStateList.valueOf(C_LINE));
+        capSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (capBusy) return;
+                CastManager.get().setGlobalCapture(isChecked);
+                DiagLog.log("capture", "global=" + isChecked);
+            }
+        });
+        capRow.addView(capSwitch);
+        capCard.addView(capRow);
+        col.addView(capCard);
 
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -643,7 +756,234 @@ public class HostActivity extends Activity {
                 logSwitch.setChecked(DiagLog.isEnabled());
                 switchBusy = false;
             }
+            if (capSwitch != null) {
+                capBusy = true;
+                capSwitch.setChecked(CastManager.get().isGlobalCapture());
+                capBusy = false;
+            }
         } catch (Throwable ignored) {}
+    }
+
+    // ---------------- update ----------------
+
+    private void checkUpdate(final boolean manual) {
+        if (updateStatus == null) return;
+        if (manual) updateStatus.setText("正在检查更新…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                int code = -1;
+                String body = null;
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(UPDATE_API).openConnection();
+                    c.setConnectTimeout(8000);
+                    c.setReadTimeout(8000);
+                    c.setRequestProperty("User-Agent", "MiPlayHook");
+                    c.setRequestProperty("Accept", "application/vnd.github+json");
+                    code = c.getResponseCode();
+                    InputStream in = (code >= 200 && code < 300) ? c.getInputStream() : c.getErrorStream();
+                    if (in != null) {
+                        BufferedReader r = new BufferedReader(new InputStreamReader(in, "UTF-8"));
+                        StringBuilder sb = new StringBuilder();
+                        String line;
+                        while ((line = r.readLine()) != null) sb.append(line);
+                        r.close();
+                        body = sb.toString();
+                    }
+                } catch (Throwable t) { body = null; }
+                if (code != 200 || body == null) {
+                    final boolean fm = manual;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (fm) updateStatus.setText("检查更新失败，请稍后重试");
+                            else updateStatus.setText("自动检查更新失败，可点检查更新重试");
+                        }
+                    });
+                    return;
+                }
+                try {
+                    JSONObject o = new JSONObject(body);
+                    String tag = o.optString("tag_name", "");
+                    final String remote = tag.replaceFirst("^[vV]", "");
+                    final String current = versionName();
+                    String url = "";
+                    JSONArray assets = o.optJSONArray("assets");
+                    if (assets != null) {
+                        for (int i = 0; i < assets.length(); i++) {
+                            JSONObject a = assets.optJSONObject(i);
+                            if (a == null) continue;
+                            String n = a.optString("name", "");
+                            if (n.endsWith(".apk")) {
+                                url = a.optString("browser_download_url", "");
+                                break;
+                            }
+                        }
+                    }
+                    final String u = url;
+                    final boolean newer = compareVersion(remote, current) > 0;
+                    updateUrl = u;
+                    updateVersion = remote;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (newer && !u.isEmpty()) {
+                                updateStatus.setText("发现新版本 v" + remote + "（当前 v" + current + "）");
+                                updateDownloadBtn.setVisibility(View.VISIBLE);
+                                updateDownloadBtn.setEnabled(true);
+                                Toast.makeText(HostActivity.this, "发现新版本 v" + remote, Toast.LENGTH_SHORT).show();
+                            } else {
+                                updateStatus.setText("当前已是最新版本（v" + current + "）");
+                                updateDownloadBtn.setVisibility(View.GONE);
+                            }
+                        }
+                    });
+                } catch (Throwable t) {
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            updateStatus.setText("检查更新失败，请稍后重试");
+                        }
+                    });
+                }
+            }
+        }, "miplay-update-check").start();
+    }
+
+    private static int compareVersion(String a, String b) {
+        int[] x = parseVer(a);
+        int[] y = parseVer(b);
+        int n = Math.max(x.length, y.length);
+        for (int i = 0; i < n; i++) {
+            int xi = i < x.length ? x[i] : 0;
+            int yi = i < y.length ? y[i] : 0;
+            if (xi != yi) return xi > yi ? 1 : -1;
+        }
+        return 0;
+    }
+
+    private static int[] parseVer(String s) {
+        if (s == null) return new int[] { 0 };
+        s = s.trim();
+        if (s.startsWith("v") || s.startsWith("V")) s = s.substring(1);
+        int cut = s.length();
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (!(Character.isDigit(c) || c == '.')) { cut = i; break; }
+        }
+        s = s.substring(0, cut);
+        String[] parts = s.split("\\.");
+        int[] out = new int[Math.max(1, parts.length)];
+        for (int i = 0; i < parts.length; i++) {
+            try { out[i] = Integer.parseInt(parts[i]); } catch (Throwable ignored) { out[i] = 0; }
+        }
+        return out;
+    }
+
+    private void startUpdateDownload() {
+        if (downloadingUpdate || updateUrl.isEmpty()) return;
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            Toast.makeText(this, "请允许本应用安装未知应用后再试", Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Throwable ignored) {}
+            return;
+        }
+        downloadingUpdate = true;
+        updateDownloadBtn.setEnabled(false);
+        updateStatus.setText("开始下载…");
+        final String url = updateUrl;
+        new Thread(new Runnable() {
+            @Override public void run() {
+                File out = new File(getCacheDir(), "miplay_update.apk");
+                try {
+                    HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                    c.setInstanceFollowRedirects(true);
+                    c.setConnectTimeout(10000);
+                    c.setReadTimeout(20000);
+                    c.setRequestProperty("User-Agent", "MiPlayHook");
+                    int code = c.getResponseCode();
+                    if (code != 200) throw new java.io.IOException("HTTP " + code);
+                    long total = c.getContentLengthLong();
+                    InputStream in = c.getInputStream();
+                    FileOutputStream fos = new FileOutputStream(out);
+                    byte[] buf = new byte[32768];
+                    long got = 0;
+                    int n;
+                    long last = 0;
+                    while ((n = in.read(buf)) > 0) {
+                        fos.write(buf, 0, n);
+                        got += n;
+                        long now = System.currentTimeMillis();
+                        if (now - last > 250) {
+                            last = now;
+                            final int pct = total > 0 ? (int) (got * 100 / total) : -1;
+                            runOnUiThread(new Runnable() {
+                                @Override public void run() {
+                                    updateStatus.setText(pct >= 0 ? "下载中 " + pct + "%" : "下载中…");
+                                }
+                            });
+                        }
+                    }
+                    fos.close();
+                    in.close();
+                    if (got <= 0) throw new java.io.IOException("下载内容为空");
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() { updateStatus.setText("下载完成，准备安装…"); }
+                    });
+                    installApk(out);
+                } catch (Throwable t) {
+                    downloadingUpdate = false;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            updateDownloadBtn.setEnabled(true);
+                            updateStatus.setText("下载失败：" + t.getMessage());
+                        }
+                    });
+                }
+            }
+        }, "miplay-update-download").start();
+    }
+
+    private void installApk(File file) {
+        try {
+            PackageInstaller pi = getPackageManager().getPackageInstaller();
+            PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
+                    PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+            params.setSize(file.length());
+            int id = pi.createSession(params);
+            PackageInstaller.Session session = pi.openSession(id);
+            try {
+                FileInputStream in = new FileInputStream(file);
+                OutputStream out = session.openWrite("base.apk", 0, file.length());
+                byte[] buf = new byte[32768];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                session.fsync(out);
+                out.close();
+                in.close();
+            } catch (Throwable t) {
+                session.abandon();
+                throw t;
+            }
+            Intent intent = new Intent(this, InstallResultReceiver.class);
+            PendingIntent pending = PendingIntent.getBroadcast(this, id, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | 0x02000000);
+            session.commit(pending.getIntentSender());
+            session.close();
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    downloadingUpdate = false;
+                    updateDownloadBtn.setEnabled(true);
+                    updateStatus.setText("等待系统确认安装");
+                }
+            });
+        } catch (Throwable t) {
+            downloadingUpdate = false;
+            runOnUiThread(new Runnable() {
+                @Override public void run() {
+                    updateDownloadBtn.setEnabled(true);
+                    updateStatus.setText("安装失败：" + t.getMessage());
+                }
+            });
+        }
     }
 
     // ---------------- actions ----------------
@@ -863,6 +1203,7 @@ public class HostActivity extends Activity {
                 boolean casting = false;
                 String mode = "";
                 String err = "";
+                String helperStatus = "";
                 try {
                     JSONObject o = new JSONObject(CastManager.get().statusJson());
                     JSONArray arr = o.optJSONArray("devices");
@@ -870,6 +1211,7 @@ public class HostActivity extends Activity {
                     casting = o.optBoolean("casting", false);
                     mode = o.optString("captureMode", "");
                     err = o.optString("error", "");
+                    helperStatus = o.optString("helperStatus", "");
                 } catch (Throwable ignored) {}
                 final StringBuilder sb = new StringBuilder();
                 sb.append("Root 权限：").append(root ? "✓ 可用" : "✗ 不可用").append('\n');
@@ -878,6 +1220,7 @@ public class HostActivity extends Activity {
                 sb.append("设备发现：").append(count).append(" 台\n");
                 sb.append("投送状态：").append(casting ? "投送中" : "未投送").append('\n');
                 if (!mode.isEmpty()) sb.append("采集模式：").append(mode).append('\n');
+                if (!helperStatus.isEmpty()) sb.append("采集状态：").append(helperStatus).append('\n');
                 if (!err.isEmpty()) sb.append("最近错误：").append(err).append('\n');
                 DiagLog.log("diag", "root=" + root + " module=" + mod + " service=" + svc + " devices=" + count + " casting=" + casting);
                 final String text = sb.toString();

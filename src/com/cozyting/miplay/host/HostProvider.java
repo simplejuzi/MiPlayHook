@@ -39,6 +39,10 @@ public class HostProvider extends ContentProvider {
                 String pkg = extras == null ? null : extras.getString("pkg");
                 cm.toggleGroup(id, pkg);
                 out.putBoolean("ok", true);
+            } else if ("nativeOutput".equals(method)) {
+                String name = extras == null ? null : extras.getString("name");
+                cm.setNativeOutput(name);
+                out.putBoolean("ok", true);
             } else if ("moduleAlive".equals(method)) {
                 cm.markModuleAlive(extras == null ? 0 : extras.getInt("vc", 0));
                 out.putBoolean("ok", true);

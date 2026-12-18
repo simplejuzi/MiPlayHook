@@ -4,9 +4,13 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.AudioDeviceInfo;
+import android.media.AudioDeviceCallback;
 import android.media.AudioManager;
+import android.media.MediaRouter;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.cozyting.app.NativeBridge;
@@ -38,8 +42,12 @@ public final class CastManager {
     private volatile boolean serviceRunning = false;
     private volatile long handle = 0;
     private volatile int targetUid = -1;
+    private volatile boolean globalCapture = true;
     private volatile String targetPkg = "";
     private volatile boolean panelVisible = false;
+    private volatile boolean uiVisible = false;
+    private volatile String nativeOutput = "";
+    private volatile long nativeOutputAt = 0;
     private volatile boolean mediaPaused = false;
     private volatile int lastPlaybackState = -100;
     private WifiManager.WifiLock wifiLock;
@@ -50,6 +58,7 @@ public final class CastManager {
     private String cachedDevices = "[]";
     private int sessionSeq = 0;
     private long lastReconnectAt = 0;
+    private volatile long lastVolLogAt = 0;
     private int reconnectCount = 0;
 
     private CastManager() {}
@@ -61,6 +70,26 @@ public final class CastManager {
             ctx = c.getApplicationContext();
             DiagLog.init(ctx);
             prefs = ctx.getSharedPreferences("miplay_host", Context.MODE_PRIVATE);
+            globalCapture = prefs.getBoolean("global_capture", true);
+            volume = prefs.getInt("preferred_volume", 50);
+            try {
+                AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+                if (am != null) {
+                    am.registerAudioDeviceCallback(new AudioDeviceCallback() {
+                        @Override public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+                            if (!casting || added == null) return;
+                            for (AudioDeviceInfo d : added) {
+                                int t = d.getType();
+                                if (t == 8 || t == 7 || t == 3 || t == 4 || t == 11 || t == 22 || t == 26 || t == 27) {
+                                    DiagLog.log("cast", "native output added type=" + t + ", stop cast");
+                                    stopCast();
+                                    break;
+                                }
+                            }
+                        }
+                    }, new Handler(Looper.getMainLooper()));
+                }
+            } catch (Throwable ignored) {}
             cachedDevices = prefs.getString("devices", "[]");
             moduleAlive = prefs.getBoolean("module_alive", false);
             moduleAliveVersion = prefs.getInt("module_alive_vc", 0);
@@ -89,7 +118,7 @@ public final class CastManager {
                 lastError = "discover: " + t;
             }
             try {
-                long wait = (panelVisible || casting) ? 6000 : 20000;
+                long wait = (panelVisible || casting || uiVisible) ? 6000 : 20000;
                 Thread.sleep(wait);
             } catch (InterruptedException e) { break; }
         }
@@ -138,7 +167,16 @@ public final class CastManager {
                         cachedDevices = merged.toString();
                         prefs.edit().putString("devices", cachedDevices).apply();
                         if (!old.equals(cachedDevices)) {
-                            DiagLog.log("discover", "devices=" + merged.length());
+                            StringBuilder names = new StringBuilder();
+                            for (int i = 0; i < merged.length(); i++) {
+                                try {
+                                    JSONObject d = merged.optJSONObject(i);
+                                    if (d == null) continue;
+                                    if (names.length() > 0) names.append(", ");
+                                    names.append(d.optString("name", d.optString("id", "?")));
+                                } catch (Throwable ignored) {}
+                            }
+                            DiagLog.log("discover", "devices=" + merged.length() + " names=" + names);
                         }
                     }
                 } finally {
@@ -198,6 +236,15 @@ public final class CastManager {
         }
     }
 
+    public boolean isGlobalCapture() { return globalCapture; }
+
+    public void setGlobalCapture(boolean global) {
+        globalCapture = global;
+        try {
+            prefs.edit().putBoolean("global_capture", global).apply();
+        } catch (Throwable ignored) {}
+    }
+
     public void select(final String id, final String pkg) {
         if (id == null || id.isEmpty()) return;
         DiagLog.log("cast", "select " + id + " pkg=" + pkg);
@@ -207,9 +254,10 @@ public final class CastManager {
         }
         stopCast();
         int uid = -1;
-        if (pkg != null && !pkg.isEmpty()) {
+        if (!globalCapture && pkg != null && !pkg.isEmpty()) {
             try { uid = ctx.getPackageManager().getApplicationInfo(pkg, 0).uid; } catch (Throwable ignored) {}
         }
+        DiagLog.log("capture", "uid=" + uid + " mode=" + (uid >= 0 ? "single_app" : "global_media"));
         final int seq;
         final Set<String> ips = new LinkedHashSet<String>();
         synchronized (this) {
@@ -287,7 +335,7 @@ public final class CastManager {
                 sb.append(s);
             }
             String res = NativeBridge.connectWithVolumeConfirm(
-                    h, sb.toString(), delay, 0, 0, "",
+                    h, sb.toString(), delay, -1, -1, "",
                     Build.MODEL == null ? "Android" : Build.MODEL, false);
             Log.i(TAG, "connect result: " + res);
             DiagLog.log("cast", "connect: " + res);
@@ -295,6 +343,26 @@ public final class CastManager {
                 throw new java.io.IOException("connect failed: " + res);
             }
             lastError = "";
+            int original = -1;
+            try {
+                JSONObject ro = new JSONObject(res);
+                JSONArray rs = ro.optJSONArray("receivers");
+                if (rs != null && rs.length() > 0) {
+                    original = rs.optJSONObject(0).optInt("volume_original", -1);
+                }
+            } catch (Throwable ignored) {}
+            if (original > 0) {
+                volume = original;
+                DiagLog.log("cast", "volume kept " + original);
+            } else {
+                int initVol = volume > 0 ? volume : 50;
+                long cur = handle;
+                if (cur != 0) {
+                    for (String ip : ips) NativeBridge.queueSetVolumeChecked(cur, ip, initVol, false);
+                    volume = initVol;
+                    DiagLog.log("cast", "initial volume " + initVol + " (speaker was " + original + ")");
+                }
+            }
             notifyChanged();
         } catch (Throwable t) {
             Log.e(TAG, "cast failed", t);
@@ -390,6 +458,12 @@ public final class CastManager {
             try {
                 for (String ip : activeIps) NativeBridge.queueSetVolumeChecked(h, ip, level, false);
                 volume = level;
+                if (prefs != null) prefs.edit().putInt("preferred_volume", level).apply();
+                long now = System.currentTimeMillis();
+                if (now - lastVolLogAt > 500) {
+                    lastVolLogAt = now;
+                    DiagLog.log("volume", "system->" + level);
+                }
             } catch (Throwable t) { lastError = "volume: " + t; }
         }
     }
@@ -403,6 +477,7 @@ public final class CastManager {
                     try {
                         for (String ip : activeIps) NativeBridge.queueSetVolumeChecked(h, ip, level, false);
                         volume = level;
+                        if (prefs != null) prefs.edit().putInt("preferred_volume", level).apply();
                         return true;
                     } catch (Throwable t) {
                         lastError = "volume: " + t;
@@ -422,36 +497,126 @@ public final class CastManager {
         }
     }
 
-    public String systemOutputName() {
+    public void setNativeOutput(String name) {
+        if (name == null) return;
+        nativeOutput = name.trim();
+        nativeOutputAt = System.currentTimeMillis();
+    }
+
+    public void setUiVisible(boolean v) {
+        uiVisible = v;
+        if (v) {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    String before = cachedDevices;
+                    discoverNow();
+                    if (!before.equals(cachedDevices)) notifyChanged();
+                }
+            }, "miplay-discover-ui").start();
+        }
+    }
+
+    private int currentMediaPercent() {
         try {
             AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            if (max <= 0) return 50;
+            int cur = am.getStreamVolume(AudioManager.STREAM_MUSIC);
+            return Math.max(0, Math.min(100, Math.round(cur * 100f / max)));
+        } catch (Throwable ignored) { return 50; }
+    }
+
+    public String systemOutputName() {
+        long now = System.currentTimeMillis();
+        String hookName = nativeOutput;
+        if (hookName != null && !hookName.isEmpty() && now - nativeOutputAt < 6000) return hookName;
+        try {
+            MediaRouter mr = null;
+            try {
+                Class<?> mrc = Class.forName("android.media.MediaRouter");
+                Object obj = mrc.getMethod("getInstance", Context.class).invoke(null, ctx);
+                if (obj instanceof MediaRouter) mr = (MediaRouter) obj;
+            } catch (Throwable ignored) {}
+            if (mr != null) {
+                MediaRouter.RouteInfo ri = mr.getSelectedRoute(MediaRouter.ROUTE_TYPE_LIVE_AUDIO);
+                if (ri != null) {
+                    CharSequence n = ri.getName();
+                    if (n != null && n.length() > 0) return n.toString();
+                }
+            }
+        } catch (Throwable ignored) {}
+        if (hookName != null && !hookName.isEmpty()) return hookName;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (Build.VERSION.SDK_INT >= 31) {
+                try {
+                    Class<?> ab = Class.forName("android.media.AudioAttributes$Builder");
+                    Object b = ab.getConstructor().newInstance();
+                    b = ab.getMethod("setUsage", int.class).invoke(b, 1);
+                    b = ab.getMethod("setContentType", int.class).invoke(b, 2);
+                    Object attr = ab.getMethod("build").invoke(b);
+                    Object list = am.getClass().getMethod("getDevicesForAttributes",
+                            Class.forName("android.media.AudioAttributes")).invoke(am, attr);
+                    if (list instanceof java.util.List) {
+                        java.util.List<?> l = (java.util.List<?>) list;
+                        AudioDeviceInfo best = null;
+                        int bestScore = -1;
+                        for (Object o : l) {
+                            if (!(o instanceof AudioDeviceInfo)) continue;
+                            AudioDeviceInfo d = (AudioDeviceInfo) o;
+                            int sc = outScore(d.getType());
+                            if (sc > bestScore) { bestScore = sc; best = d; }
+                        }
+                        if (best != null) {
+                            String n = outDeviceName(best);
+                            if (n != null) return n;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
             AudioDeviceInfo[] outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS);
             AudioDeviceInfo best = null;
             int bestScore = -1;
-            String bestKind = "本机扬声器";
             for (AudioDeviceInfo d : outs) {
-                int t = d.getType();
-                int score = -1;
-                String kind = "";
-                if (t == 8 || t == 26 || t == 27) { score = 6; kind = "蓝牙音频设备"; }
-                else if (t == 7) { score = 5; kind = "蓝牙通话设备"; }
-                else if (t == 3 || t == 4) { score = 4; kind = "有线耳机"; }
-                else if (t == 22 || t == 11) { score = 3; kind = "USB 音频设备"; }
-                else if (t == 9) { score = 2; kind = "HDMI 设备"; }
-                else if (t == 2) { score = 1; kind = "本机扬声器"; }
-                if (score > bestScore) { bestScore = score; best = d; bestKind = kind; }
+                int sc = outScore(d.getType());
+                if (sc > bestScore) { bestScore = sc; best = d; }
             }
             if (best != null) {
-                String pn = null;
-                try {
-                    CharSequence cs = best.getProductName();
-                    if (cs != null) pn = cs.toString().trim();
-                } catch (Throwable ignored) {}
-                if (pn != null && !pn.isEmpty() && !"unknown".equalsIgnoreCase(pn)) return pn;
-                return bestKind;
+                String n = outDeviceName(best);
+                if (n != null) return n;
             }
         } catch (Throwable ignored) {}
         return "本机扬声器";
+    }
+
+    private static int outScore(int t) {
+        if (t == 8 || t == 26 || t == 27) return 6;
+        if (t == 7) return 5;
+        if (t == 3 || t == 4) return 4;
+        if (t == 22 || t == 11) return 3;
+        if (t == 9) return 2;
+        if (t == 2) return 1;
+        return -1;
+    }
+
+    private static String outKind(int t) {
+        if (t == 8 || t == 26 || t == 27 || t == 7) return "蓝牙音频设备";
+        if (t == 3 || t == 4) return "有线耳机";
+        if (t == 22 || t == 11) return "USB 音频设备";
+        if (t == 9) return "HDMI 设备";
+        if (t == 2) return "本机扬声器";
+        return null;
+    }
+
+    private String outDeviceName(AudioDeviceInfo d) {
+        try {
+            CharSequence cs = d.getProductName();
+            if (cs != null) {
+                String pn = cs.toString().trim();
+                if (!pn.isEmpty() && !"unknown".equalsIgnoreCase(pn)) return pn;
+            }
+        } catch (Throwable ignored) {}
+        return outKind(d.getType());
     }
 
     public boolean isCasting() { return casting; }

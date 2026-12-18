@@ -33,6 +33,7 @@ final class RootCapture {
     private final int targetUid;
     private final Runnable onFatal;
     private volatile boolean active;
+    public volatile String helperStatus = "";
     private ServerSocket ctlSrv, pcmSrv;
     private Socket ctl, pcm;
     private BufferedReader ctlIn;
@@ -166,6 +167,8 @@ final class RootCapture {
         String resp = ctlIn.readLine();
         JSONObject ro = new JSONObject(resp == null ? "{}" : resp);
         if (!ro.optBoolean("ok", false)) throw new IOException("helper start failed: " + resp);
+        helperStatus = ro.optString("status", "") + " | " + ro.optString("mute_handling", "");
+        DiagLog.log("capture", "helper " + helperStatus);
         ctl.setSoTimeout(1500);
 
         pcmThread = new Thread(new Runnable() {
