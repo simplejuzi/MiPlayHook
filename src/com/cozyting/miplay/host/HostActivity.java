@@ -2,7 +2,12 @@ package com.cozyting.miplay.host;
 
 import android.app.Activity;
 import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -12,12 +17,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.text.util.Linkify;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -29,21 +38,27 @@ import java.io.InputStreamReader;
 
 public class HostActivity extends Activity {
     private static final int REQ_NOTIF = 11;
-    private static final int BG = 0xFF0D1117;
-    private static final int CARD = 0xFF161B22;
-    private static final int TXT = 0xFFF2F5F8;
-    private static final int SUB = 0xFF8B949E;
-    private static final int BLUE = 0xFF2F6BFF;
-    private static final int GREEN = 0xFF3FB950;
-    private static final int RED = 0xFFF85149;
-    private static final int DIS = 0xFF262C36;
+    private static final String UPSTREAM = "https://github.com/JasirVoriya/cozyting";
+
+    private boolean dark;
+    private int C_BG, C_CARD, C_TXT, C_SUB, C_BLUE, C_GREEN, C_RED, C_DIS, C_LINE;
 
     private final Handler h = new Handler(Looper.getMainLooper());
     private final Step[] steps = new Step[5];
     private volatile boolean rootChecked = false;
     private volatile boolean rootOk = false;
     private volatile boolean autoStarted = false;
-    private TextView status;
+
+    private FrameLayout pageContainer;
+    private View[] pages = new View[4];
+    private TextView[] navTabs = new TextView[3];
+    private int currentPage = 0;
+
+    private TextView stService, stModule, stDevices, stCast, stError;
+    private TextView diagResult;
+    private TextView logText;
+    private Switch logSwitch;
+    private boolean switchBusy = false;
 
     private static final class Step {
         TextView state;
@@ -52,82 +67,475 @@ public class HostActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
+        dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        if (dark) {
+            C_BG = 0xFF0D1117; C_CARD = 0xFF161B22; C_TXT = 0xFFF2F5F8; C_SUB = 0xFF8B949E;
+            C_BLUE = 0xFF2F6BFF; C_GREEN = 0xFF3FB950; C_RED = 0xFFF85149;
+            C_DIS = 0xFF262C36; C_LINE = 0xFF30363D;
+        } else {
+            C_BG = 0xFFF5F7FA; C_CARD = 0xFFFFFFFF; C_TXT = 0xFF111827; C_SUB = 0xFF6B7280;
+            C_BLUE = 0xFF2F6BFF; C_GREEN = 0xFF15803D; C_RED = 0xFFDC2626;
+            C_DIS = 0xFFE5E7EB; C_LINE = 0xFFE5E7EB;
+        }
+        getWindow().setStatusBarColor(C_BG);
+        getWindow().setNavigationBarColor(C_BG);
+        int flags = getWindow().getDecorView().getSystemUiVisibility();
+        if (!dark) {
+            flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        } else {
+            flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if (Build.VERSION.SDK_INT >= 26) flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        }
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+
         CastManager.get().init(getApplicationContext());
+        DiagLog.init(getApplicationContext());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
-        root.setPadding(dp(16), dp(22), dp(16), dp(16));
-        root.setLayoutParams(new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        root.setBackgroundColor(C_BG);
 
-        TextView header = new TextView(this);
-        header.setText("MiPlayHook");
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23);
-        header.setTextColor(TXT);
-        header.setTypeface(Typeface.DEFAULT_BOLD);
-        root.addView(header);
-
-        TextView sub = new TextView(this);
-        sub.setText("妙播 · 首次设置");
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        sub.setTextColor(SUB);
-        sub.setPadding(0, dp(4), 0, dp(14));
-        root.addView(sub);
-
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cg = new GradientDrawable();
-        cg.setColor(CARD);
-        cg.setCornerRadius(dp(16));
-        card.setBackground(cg);
-        card.setPadding(dp(14), dp(6), dp(14), dp(6));
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        card.setLayoutParams(clp);
-
-        addRow(card, 0, "通知权限", "未开启（可选）", "开启", new View.OnClickListener() {
-            @Override public void onClick(View v) { askNotification(); }
-        });
-        addRow(card, 1, "电池优化", "未设置", "设置", new View.OnClickListener() {
-            @Override public void onClick(View v) { askBattery(); }
-        });
-        addRow(card, 2, "Root 权限", "未授权", "授权", new View.OnClickListener() {
-            @Override public void onClick(View v) { checkRoot(true); }
-        });
-        addRow(card, 3, "LSPosed 模块", "未生效", "打开", new View.OnClickListener() {
-            @Override public void onClick(View v) { openLsposed(); }
-        });
-        addRow(card, 4, "后台服务", "未启动", "启动", new View.OnClickListener() {
-            @Override public void onClick(View v) { startHub(); }
-        });
-        root.addView(card);
-
-        View spacer = new View(this);
-        root.addView(spacer, new LinearLayout.LayoutParams(
+        pageContainer = new FrameLayout(this);
+        root.addView(pageContainer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        status = new TextView(this);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        status.setTextColor(SUB);
-        status.setLineSpacing(0, 1.2f);
-        status.setPadding(0, dp(10), 0, dp(10));
-        root.addView(status);
+        pages[0] = buildHome();
+        pages[1] = buildIntro();
+        pages[2] = buildAbout();
+        pages[3] = buildLogs();
+        for (int i = 0; i < pages.length; i++) {
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
+            pageContainer.addView(pages[i], lp);
+        }
 
-        Button restart = outlineButton("重启系统界面（SystemUI）");
+        LinearLayout nav = new LinearLayout(this);
+        nav.setOrientation(LinearLayout.HORIZONTAL);
+        nav.setGravity(Gravity.CENTER_VERTICAL);
+        nav.setBackgroundColor(C_CARD);
+        nav.setPadding(0, dp(4), 0, dp(4));
+        root.addView(nav, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(54)));
+        String[] labels = { "首页", "介绍", "关于" };
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            TextView t = new TextView(this);
+            t.setText(labels[i]);
+            t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            t.setGravity(Gravity.CENTER);
+            t.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { showPage(idx); }
+            });
+            t.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+            nav.addView(t);
+            navTabs[i] = t;
+        }
+        setContentView(root);
+
+        showPage(0);
+        checkRoot(false);
+        schedule();
+    }
+
+    // ---------------- pages ----------------
+
+    private ScrollView scrollWrap(LinearLayout content) {
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(C_BG);
+        sv.setFillViewport(true);
+        LinearLayout holder = new LinearLayout(this);
+        holder.setOrientation(LinearLayout.VERTICAL);
+        holder.setPadding(dp(16), dp(16), dp(16), dp(20));
+        holder.setBackgroundColor(C_BG);
+        content.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        holder.addView(content);
+        sv.addView(holder);
+        return sv;
+    }
+
+    private View buildHome() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = new TextView(this);
+        title.setText("MiPlayHook");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24);
+        title.setTextColor(C_TXT);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        titleRow.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView ver = new TextView(this);
+        ver.setText("v" + versionName());
+        ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        ver.setTextColor(C_SUB);
+        titleRow.addView(ver);
+        col.addView(titleRow);
+
+        // status card
+        LinearLayout statusCard = card();
+        TextView stTitle = new TextView(this);
+        stTitle.setText("运行状态");
+        stTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        stTitle.setTextColor(C_SUB);
+        statusCard.addView(stTitle);
+        stService = statusLine(statusCard, "后台服务");
+        stModule = statusLine(statusCard, "模块注入");
+        stDevices = statusLine(statusCard, "发现设备");
+        stCast = statusLine(statusCard, "当前输出");
+        stError = new TextView(this);
+        stError.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        stError.setTextColor(C_RED);
+        stError.setPadding(0, dp(4), 0, 0);
+        stError.setVisibility(View.GONE);
+        statusCard.addView(stError);
+        col.addView(statusCard);
+
+        // guide card
+        LinearLayout guideCard = card();
+        TextView gTitle = new TextView(this);
+        gTitle.setText("首次设置");
+        gTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        gTitle.setTextColor(C_SUB);
+        guideCard.addView(gTitle);
+        addRow(guideCard, 0, "通知权限", "未开启（可选）", "开启", new View.OnClickListener() {
+            @Override public void onClick(View v) { askNotification(); }
+        });
+        addRow(guideCard, 1, "电池优化", "未设置", "设置", new View.OnClickListener() {
+            @Override public void onClick(View v) { askBattery(); }
+        });
+        addRow(guideCard, 2, "Root 权限", "未授权", "授权", new View.OnClickListener() {
+            @Override public void onClick(View v) { checkRoot(true); }
+        });
+        addRow(guideCard, 3, "LSPosed 模块", "未生效", "打开", new View.OnClickListener() {
+            @Override public void onClick(View v) { openLsposed(); }
+        });
+        addRow(guideCard, 4, "后台服务", "未启动", "启动", new View.OnClickListener() {
+            @Override public void onClick(View v) { startHub(); }
+        });
+        col.addView(guideCard);
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button logBtn = outlineButton("日志与检测");
+        logBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPage(3); refreshLogs(); }
+        });
+        Button restart = outlineButton("重启系统界面");
         restart.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { restartSystemUi(); }
         });
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
-        restart.setLayoutParams(rlp);
-        root.addView(restart);
+        LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, dp(44), 1f);
+        lp1.rightMargin = dp(8);
+        actions.addView(logBtn, lp1);
+        actions.addView(restart, new LinearLayout.LayoutParams(0, dp(44), 1f));
+        col.addView(actions, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        setContentView(root);
-        checkRoot(false);
-        schedule();
+        return scrollWrap(col);
+    }
+
+    private View buildIntro() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(pageTitle("介绍"));
+        col.addView(textCard("这是什么",
+                "MiPlayHook 把小米妙播（MiPlay）音箱 / 电视接入 ColorOS 的系统「媒体输出」面板。"
+                        + "在任意音乐 App 播放时，控制中心的输出设备面板里就能看到并切换妙播设备，"
+                        + "体验接近小米手机原生的小米妙播。"));
+        col.addView(textCard("工作原理",
+                "1. LSPosed 模块注入 ColorOS SystemUI 的媒体输出页面\n"
+                        + "2. 宿主 App 使用 CozyTing 的 MiPlay 协议核心发现设备并发起连接\n"
+                        + "3. root 权限启动采集 helper，用 AudioPolicy 捕获音频\n"
+                        + "4. AAC-LC 48kHz/256kbps 编码后通过局域网推送给音箱 / 电视"));
+        col.addView(textCard("使用步骤",
+                "1. 安装后打开本 App，完成引导并启动后台服务\n"
+                        + "2. 在 LSPosed 中启用模块并勾选「系统界面」\n"
+                        + "3. 重启手机或点「重启系统界面」\n"
+                        + "4. 播放音乐 → 下拉控制中心 → 点输出设备 → 选择妙播设备\n"
+                        + "5. 再点原生「扬声器」或耳机即可切回本机"));
+        col.addView(textCard("适用环境",
+                "• ColorOS 17（OPPO / 一加 / realme）\n"
+                        + "• arm64 设备，Android 10+\n"
+                        + "• 已 root（Magisk / KernelSU）+ LSPosed（libxposed API 101/102）\n"
+                        + "• 手机与接收设备在同一 Wi-Fi\n"
+                        + "• 接收端需支持 MiPlay（小米 / Redmi 音箱、声明支持 MiPlay 的电视）"));
+        col.addView(textCard("已知限制",
+                "• 其它 ROM（HyperOS、OriginOS、One UI、AOSP 等）暂不支持\n"
+                        + "• 采集依赖 root\n"
+                        + "• 不支持 DLNA / AirPlay / Google Cast\n"
+                        + "• ColorOS 升级后类名变化可能导致 hook 失效\n"
+                        + "• 多设备同步与真实音箱完整流程仍在验证中"));
+        col.addView(textCard("二改与致谢",
+                "本项目由酷安作者「再多多吃一口饭」基于 CozyTing（窝爱听）二改：\n"
+                        + "原作者：JasirVoriya\n仓库：" + UPSTREAM + "\n"
+                        + "沿用了 CozyTing 的 MiPlay 协议核心（libcozyting_core.so）与采集 helper，"
+                        + "协议流程参考其实现。在此基础上增加了 ColorOS 媒体输出面板注入、宿主 App、"
+                        + "权限引导、日志与检测、播放控制、音量映射、自动启动等功能。\n"
+                        + "双方均以 AGPL-3.0-only 许可发布，二改同样遵守 AGPL-3.0。"));
+        return scrollWrap(col);
+    }
+
+    private View buildAbout() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(pageTitle("关于"));
+
+        LinearLayout c1 = card();
+        TextView name = new TextView(this);
+        name.setText("MiPlayHook");
+        name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        name.setTextColor(C_TXT);
+        name.setTypeface(Typeface.DEFAULT_BOLD);
+        c1.addView(name);
+        c1.addView(smallText("版本 v" + versionName() + "  ·  AGPL-3.0-only"));
+        col.addView(c1);
+
+        LinearLayout c2 = card();
+        TextView h = new TextView(this);
+        h.setText("作者与仓库");
+        h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        h.setTextColor(C_SUB);
+        c2.addView(h);
+        c2.addView(aboutLine("二改作者（酷安）", "再多多吃一口饭"));
+        c2.addView(aboutLine("原项目", "CozyTing（窝爱听）"));
+        c2.addView(aboutLine("原作者", "JasirVoriya"));
+        TextView link = new TextView(this);
+        link.setText("上游仓库：\n" + UPSTREAM);
+        link.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        link.setTextColor(C_BLUE);
+        link.setAutoLinkMask(Linkify.WEB_URLS);
+        link.setLinkTextColor(C_BLUE);
+        link.setPadding(0, dp(6), 0, dp(4));
+        link.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openUrl(UPSTREAM); }
+        });
+        c2.addView(link);
+        TextView repo = new TextView(this);
+        repo.setText("本模块仓库：\n尚未发布（GitHub 仓库创建后会填入）");
+        repo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        repo.setTextColor(C_SUB);
+        repo.setPadding(0, dp(4), 0, dp(4));
+        c2.addView(repo);
+        c2.addView(smallText("二改说明：本项目由酷安作者「再多多吃一口饭」基于 JasirVoriya 的 "
+                + "CozyTing（https://github.com/JasirVoriya/cozyting）二改开发。"
+                + "沿用其 MiPlay 协议核心与采集 helper，新增 ColorOS 面板注入、宿主 App、"
+                + "引导、日志、播放控制、音量映射等。遵循 AGPL-3.0-only，分发需遵守 AGPL 开源义务。"));
+        col.addView(c2);
+
+        Button open = outlineButton("打开上游仓库 GitHub");
+        open.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openUrl(UPSTREAM); }
+        });
+        col.addView(open, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
+        return scrollWrap(col);
+    }
+
+    private View buildLogs() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = new TextView(this);
+        back.setText("← 返回");
+        back.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        back.setTextColor(C_BLUE);
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPage(0); }
+        });
+        head.addView(back);
+        TextView t = new TextView(this);
+        t.setText("日志与检测");
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        t.setTextColor(C_TXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.leftMargin = dp(12);
+        head.addView(t, hlp);
+        col.addView(head);
+
+        LinearLayout swCard = card();
+        LinearLayout swRow = new LinearLayout(this);
+        swRow.setOrientation(LinearLayout.HORIZONTAL);
+        swRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout swLeft = new LinearLayout(this);
+        swLeft.setOrientation(LinearLayout.VERTICAL);
+        TextView swT = new TextView(this);
+        swT.setText("检测日志");
+        swT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        swT.setTextColor(C_TXT);
+        swLeft.addView(swT);
+        TextView swD = new TextView(this);
+        swD.setText("开启后把详细诊断日志写入应用私有文件");
+        swD.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        swD.setTextColor(C_SUB);
+        swLeft.addView(swD);
+        swRow.addView(swLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        logSwitch = new Switch(this);
+        logSwitch.setShowText(false);
+        logSwitch.setChecked(DiagLog.isEnabled());
+        logSwitch.setThumbTintList(ColorStateList.valueOf(C_BLUE));
+        logSwitch.setTrackTintList(ColorStateList.valueOf(C_LINE));
+        logSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
+            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
+                if (switchBusy) return;
+                DiagLog.setEnabled(getApplicationContext(), isChecked);
+                DiagLog.log("diag", "log enabled=" + isChecked);
+                refreshLogs();
+            }
+        });
+        swRow.addView(logSwitch);
+        swCard.addView(swRow);
+        col.addView(swCard);
+
+        LinearLayout btns = new LinearLayout(this);
+        btns.setOrientation(LinearLayout.HORIZONTAL);
+        Button run = outlineButton("运行检测");
+        run.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        run.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { runDiagnostics(); }
+        });
+        Button copy = outlineButton("复制日志");
+        copy.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        copy.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { copyLogs(); }
+        });
+        Button clear = outlineButton("清空");
+        clear.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        clear.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { DiagLog.clear(); refreshLogs(); }
+        });
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        blp.rightMargin = dp(6);
+        btns.addView(run, blp);
+        LinearLayout.LayoutParams blp2 = new LinearLayout.LayoutParams(0, dp(40), 1f);
+        blp2.rightMargin = dp(6);
+        btns.addView(copy, blp2);
+        btns.addView(clear, new LinearLayout.LayoutParams(0, dp(40), 1f));
+        col.addView(btns, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout resCard = card();
+        TextView resTitle = new TextView(this);
+        resTitle.setText("检测结果");
+        resTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        resTitle.setTextColor(C_SUB);
+        resCard.addView(resTitle);
+        diagResult = new TextView(this);
+        diagResult.setText("尚未运行检测");
+        diagResult.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        diagResult.setTextColor(C_TXT);
+        diagResult.setTypeface(Typeface.MONOSPACE);
+        diagResult.setLineSpacing(0, 1.2f);
+        diagResult.setPadding(0, dp(6), 0, 0);
+        resCard.addView(diagResult);
+        col.addView(resCard);
+
+        LinearLayout logCard = card();
+        TextView logTitle = new TextView(this);
+        logTitle.setText("运行日志");
+        logTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        logTitle.setTextColor(C_SUB);
+        logCard.addView(logTitle);
+        logText = new TextView(this);
+        logText.setText(DiagLog.snapshot());
+        logText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        logText.setTextColor(C_TXT);
+        logText.setTypeface(Typeface.MONOSPACE);
+        logText.setLineSpacing(0, 1.15f);
+        logText.setPadding(0, dp(6), 0, 0);
+        logCard.addView(logText);
+        col.addView(logCard);
+
+        return scrollWrap(col);
+    }
+
+    // ---------------- helpers ----------------
+
+    private LinearLayout card() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(C_CARD);
+        g.setCornerRadius(dp(16));
+        box.setBackground(g);
+        box.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(10);
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    private LinearLayout textCard(String title, String body) {
+        LinearLayout c = card();
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTextColor(C_SUB);
+        c.addView(t);
+        TextView b = new TextView(this);
+        b.setText(body);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setTextColor(C_TXT);
+        b.setLineSpacing(0, 1.25f);
+        b.setPadding(0, dp(4), 0, 0);
+        c.addView(b);
+        return c;
+    }
+
+    private TextView pageTitle(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        t.setTextColor(C_TXT);
+        t.setTypeface(Typeface.DEFAULT_BOLD);
+        t.setPadding(0, 0, 0, dp(10));
+        return t;
+    }
+
+    private TextView statusLine(LinearLayout card, String label) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(4), 0, dp(4));
+        TextView l = new TextView(this);
+        l.setText(label);
+        l.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        l.setTextColor(C_SUB);
+        row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView v = new TextView(this);
+        v.setText("—");
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        v.setTextColor(C_TXT);
+        row.addView(v);
+        card.addView(row);
+        return v;
+    }
+
+    private TextView aboutLine(String label, String value) {
+        TextView t = new TextView(this);
+        t.setText(label + "：" + value);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        t.setTextColor(C_TXT);
+        t.setPadding(0, dp(4), 0, dp(4));
+        return t;
+    }
+
+    private TextView smallText(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        t.setTextColor(C_SUB);
+        t.setPadding(0, dp(4), 0, dp(4));
+        return t;
     }
 
     private void addRow(LinearLayout card, int i, String title, String defaultState, String btnText,
@@ -135,7 +543,7 @@ public class HostActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, dp(9), 0, dp(9));
+        row.setPadding(0, dp(6), 0, dp(6));
 
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
@@ -143,13 +551,13 @@ public class HostActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView tv = new TextView(this);
         tv.setText(title);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        tv.setTextColor(TXT);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        tv.setTextColor(C_TXT);
         left.addView(tv);
         TextView st = new TextView(this);
         st.setText(defaultState);
         st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        st.setTextColor(SUB);
+        st.setTextColor(C_SUB);
         left.addView(st);
         row.addView(left);
 
@@ -164,22 +572,27 @@ public class HostActivity extends Activity {
         card.addView(row);
     }
 
+    private Button primaryButton(String text) {
+        Button b = outlineButton(text);
+        styleButton(b, true);
+        return b;
+    }
+
     private Button smallOutlineButton(String text) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        b.setTextColor(BLUE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        b.setTextColor(C_BLUE);
         b.setPadding(0, 0, 0, 0);
         b.setMinWidth(0);
         b.setMinHeight(0);
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x00000000);
         g.setCornerRadius(dp(10));
-        g.setStroke(dp(1), BLUE);
+        g.setStroke(dp(1), C_BLUE);
         b.setBackground(g);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(70), dp(34));
-        b.setLayoutParams(lp);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(66), dp(32)));
         return b;
     }
 
@@ -187,13 +600,13 @@ public class HostActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        b.setTextColor(BLUE);
-        b.setPadding(dp(10), dp(9), dp(10), dp(9));
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setTextColor(C_BLUE);
+        b.setPadding(dp(8), dp(6), dp(8), dp(6));
         GradientDrawable g = new GradientDrawable();
         g.setColor(0x00000000);
         g.setCornerRadius(dp(12));
-        g.setStroke(dp(1), BLUE);
+        g.setStroke(dp(1), C_BLUE);
         b.setBackground(g);
         return b;
     }
@@ -207,9 +620,33 @@ public class HostActivity extends Activity {
 
     private void styleButton(Button b, boolean enabled) {
         b.setEnabled(enabled);
-        b.setBackground(bgRounded(enabled ? BLUE : DIS, 10));
-        b.setTextColor(enabled ? 0xFFFFFFFF : 0xFF7D8590);
+        b.setBackground(bgRounded(enabled ? C_BLUE : C_DIS, 10));
+        b.setTextColor(enabled ? 0xFFFFFFFF : (dark ? 0xFF7D8590 : 0xFF9CA3AF));
     }
+
+    private void showPage(int idx) {
+        currentPage = idx;
+        for (int i = 0; i < pages.length; i++) {
+            pages[i].setVisibility(i == idx ? View.VISIBLE : View.GONE);
+        }
+        for (int i = 0; i < navTabs.length; i++) {
+            navTabs[i].setTextColor(i == idx ? C_BLUE : C_SUB);
+        }
+        if (idx == 3) refreshLogs();
+    }
+
+    private void refreshLogs() {
+        try {
+            logText.setText(DiagLog.snapshot());
+            if (logSwitch != null) {
+                switchBusy = true;
+                logSwitch.setChecked(DiagLog.isEnabled());
+                switchBusy = false;
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    // ---------------- actions ----------------
 
     private void schedule() {
         h.postDelayed(new Runnable() {
@@ -234,10 +671,6 @@ public class HostActivity extends Activity {
         } catch (Throwable t) { return false; }
     }
 
-    private void stateColor(Step s, boolean ok) {
-        s.state.setTextColor(ok ? GREEN : SUB);
-    }
-
     private void update() {
         boolean n = notifOk();
         boolean b = batteryOk();
@@ -254,15 +687,15 @@ public class HostActivity extends Activity {
         }
 
         steps[0].state.setText(n ? "已开启" : "未开启（可选）");
-        stateColor(steps[0], n);
+        steps[0].state.setTextColor(n ? C_GREEN : C_SUB);
         steps[1].state.setText(b ? "已忽略" : "未设置");
-        stateColor(steps[1], b);
+        steps[1].state.setTextColor(b ? C_GREEN : C_SUB);
         steps[2].state.setText(r ? "已授权" : "未授权");
-        stateColor(steps[2], r);
+        steps[2].state.setTextColor(r ? C_GREEN : C_SUB);
         steps[3].state.setText(m ? "已生效" : "未生效");
-        stateColor(steps[3], m);
+        steps[3].state.setTextColor(m ? C_GREEN : C_SUB);
         steps[4].state.setText(svc && ready ? "运行中" : "未启动");
-        stateColor(steps[4], svc && ready);
+        steps[4].state.setTextColor(svc && ready ? C_GREEN : C_SUB);
         styleButton(steps[4].btn, ready && !svc);
         steps[4].btn.setText(svc && ready ? "运行中" : "启动");
 
@@ -272,12 +705,44 @@ public class HostActivity extends Activity {
             int count = arr == null ? 0 : arr.length();
             boolean casting = o.optBoolean("casting", false);
             String err = o.optString("error", "");
-            String line = "设备 " + count + " 台  ·  " + (casting ? "投送中" : "未投送")
-                    + "  ·  服务" + (svc ? "运行中" : "未运行");
-            if (!err.isEmpty()) line += "\n" + err;
-            status.setText(line);
-            status.setTextColor(err.isEmpty() ? SUB : RED);
+
+            stService.setText(svc ? "运行中" : "未运行");
+            stService.setTextColor(svc ? C_GREEN : C_SUB);
+            stModule.setText(m ? "已生效" : "未生效");
+            stModule.setTextColor(m ? C_GREEN : C_SUB);
+            stDevices.setText(count + " 台");
+            stDevices.setTextColor(C_TXT);
+
+            String activeName = "";
+            JSONArray act = o.optJSONArray("activeIps");
+            if (act != null && act.length() > 0) {
+                String ip = act.optString(0, "");
+                if (arr != null) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        JSONObject d = arr.optJSONObject(i);
+                        if (d != null && ip.equals(d.optString("id", ""))) {
+                            activeName = d.optString("name", ip);
+                            break;
+                        }
+                    }
+                }
+                if (activeName.isEmpty()) activeName = ip;
+            }
+            stCast.setText(casting ? activeName : CastManager.get().systemOutputName());
+            stCast.setTextColor(casting ? C_BLUE : C_TXT);
+
+            if (err.isEmpty()) {
+                stError.setVisibility(View.GONE);
+            } else {
+                stError.setText("最近错误：" + err);
+                stError.setVisibility(View.VISIBLE);
+            }
         } catch (Throwable ignored) {}
+
+        if (currentPage == 3 && logText != null) {
+            String snap = DiagLog.snapshot();
+            if (!snap.equals(logText.getText().toString())) logText.setText(snap);
+        }
     }
 
     private void askNotification() {
@@ -375,6 +840,78 @@ public class HostActivity extends Activity {
         }
         startServiceOnly();
         Toast.makeText(this, "后台服务已启动，可退出 App", Toast.LENGTH_SHORT).show();
+    }
+
+    private void runDiagnostics() {
+        diagResult.setText("检测中…");
+        DiagLog.log("diag", "run diagnostics");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                boolean root = false;
+                try {
+                    Process p = new ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start();
+                    BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+                    StringBuilder sb = new StringBuilder();
+                    String line;
+                    while ((line = r.readLine()) != null) sb.append(line);
+                    int code = p.waitFor();
+                    root = code == 0 && sb.toString().contains("uid=0");
+                } catch (Throwable ignored) {}
+                boolean mod = CastManager.get().isModuleAlive();
+                boolean svc = CastManager.get().isServiceRunning();
+                int count = 0;
+                boolean casting = false;
+                String mode = "";
+                String err = "";
+                try {
+                    JSONObject o = new JSONObject(CastManager.get().statusJson());
+                    JSONArray arr = o.optJSONArray("devices");
+                    count = arr == null ? 0 : arr.length();
+                    casting = o.optBoolean("casting", false);
+                    mode = o.optString("captureMode", "");
+                    err = o.optString("error", "");
+                } catch (Throwable ignored) {}
+                final StringBuilder sb = new StringBuilder();
+                sb.append("Root 权限：").append(root ? "✓ 可用" : "✗ 不可用").append('\n');
+                sb.append("LSPosed 模块：").append(mod ? "✓ 已注入" : "✗ 未注入").append('\n');
+                sb.append("后台服务：").append(svc ? "✓ 运行中" : "✗ 未运行").append('\n');
+                sb.append("设备发现：").append(count).append(" 台\n");
+                sb.append("投送状态：").append(casting ? "投送中" : "未投送").append('\n');
+                if (!mode.isEmpty()) sb.append("采集模式：").append(mode).append('\n');
+                if (!err.isEmpty()) sb.append("最近错误：").append(err).append('\n');
+                DiagLog.log("diag", "root=" + root + " module=" + mod + " service=" + svc + " devices=" + count + " casting=" + casting);
+                final String text = sb.toString();
+                runOnUiThread(new Runnable() {
+                    @Override public void run() { diagResult.setText(text); refreshLogs(); }
+                });
+            }
+        }, "miplay-diag").start();
+    }
+
+    private void copyLogs() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("MiPlayHook log", DiagLog.snapshot()));
+                Toast.makeText(this, "日志已复制", Toast.LENGTH_SHORT).show();
+            }
+        } catch (Throwable t) {
+            Toast.makeText(this, "复制失败: " + t, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openUrl(String url) {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开链接", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Throwable t) { return "?"; }
     }
 
     private int dp(int v) {

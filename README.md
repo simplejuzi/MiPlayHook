@@ -2,6 +2,10 @@
 
 在 ColorOS 的系统「媒体输出」面板里直接使用小米妙播（MiPlay）音箱/电视的 LSPosed 模块 + 宿主 App。
 
+## 二改说明与原作者鸣谢
+
+> 本项目由酷安作者「再多多吃一口饭」基于 CozyTing（窝爱听，原作者 JasirVoriya，仓库 https://github.com/JasirVoriya/cozyting）进行二改开发，遵循 AGPL-3.0-only 许可。
+
 ## 原作者与来源（必须保留）
 
 - **原作者**：JasirVoriya（GitHub）
@@ -35,7 +39,7 @@
 
 接收端兼容性参考 CozyTing 的 `docs/COMPATIBILITY.md`（例如小米音箱 L17A 单台可用，小爱音箱 Pro LX06 部分可用/多台存在已知问题，其它型号待社区实测）。本项目不实现 DLNA / AirPlay / Google Cast。
 
-## 功能（v0.11.5）
+## 功能（v0.12.1）
 
 1. **系统媒体输出面板注入**：本机 + 真实 MiPlay 设备与原生「扬声器」在同一个可滚动列表；图标按类型自动区分（手机/音箱/电视）
 2. **播放控制条**：上一首 / 播放暂停 / 下一首（走系统活跃媒体会话的 `MediaController`，透明背景）
