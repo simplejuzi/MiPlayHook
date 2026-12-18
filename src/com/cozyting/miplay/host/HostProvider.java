@@ -57,7 +57,7 @@ public class HostProvider extends ContentProvider {
                 out.putBoolean("ok", cm.setVolume(level));
             } else if ("volumeKey".equals(method)) {
                 int level = extras == null ? 50 : extras.getInt("level", 50);
-                if (cm.isCasting()) cm.setVolume(level);
+                cm.setRemoteVolumeIfCasting(level);
                 out.putBoolean("ok", true);
             } else if ("playback".equals(method)) {
                 int state = extras == null ? -100 : extras.getInt("state", -100);

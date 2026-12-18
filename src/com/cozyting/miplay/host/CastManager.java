@@ -369,6 +369,19 @@ public final class CastManager {
         notifyChanged();
     }
 
+    public void setRemoteVolumeIfCasting(int level) {
+        level = Math.max(0, Math.min(100, level));
+        synchronized (this) {
+            if (!casting) return;
+            long h = handle;
+            if (h == 0) return;
+            try {
+                for (String ip : activeIps) NativeBridge.queueSetVolumeChecked(h, ip, level, false);
+                volume = level;
+            } catch (Throwable t) { lastError = "volume: " + t; }
+        }
+    }
+
     public boolean setVolume(int level) {
         level = Math.max(0, Math.min(100, level));
         if (casting) {

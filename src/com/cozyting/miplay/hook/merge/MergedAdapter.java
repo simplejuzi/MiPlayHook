@@ -21,6 +21,7 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.ImageView;
@@ -61,6 +62,8 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     private final Set<String> selectedIds = new HashSet<String>();
     private volatile MediaController controller;
     private volatile int lastPlayState = -100;
+    private int volume = 50;
+    private long lastVolumeAt = 0;
     private volatile boolean pollActive = false;
     private boolean receiverRegistered = false;
 
@@ -93,10 +96,14 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     }
 
     public void setController(MediaController mc) {
-        if (mc == null) return;
+        if (mc == null || mc == controller) return;
+        boolean wasNull = controller == null;
         controller = mc;
-        lastPlayState = playbackState();
-        main.post(new Runnable() { @Override public void run() { notifyDataSetChanged(); } });
+        int st = playbackState();
+        if (wasNull || st != lastPlayState) {
+            lastPlayState = st;
+            main.post(new Runnable() { @Override public void run() { notifyDataSetChanged(); } });
+        }
     }
 
     private static final class Dev {
@@ -235,14 +242,16 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                 }
             }
             if (sel.isEmpty()) sel.add("this");
+            final int vol = o.optInt("volume", volume);
             main.post(new Runnable() {
                 @Override public void run() {
-                    boolean changed = !same(devices, nd) || !selectedIds.equals(sel);
+                    boolean changed = !same(devices, nd) || !selectedIds.equals(sel) || volume != vol;
                     if (changed) {
                         devices.clear();
                         devices.addAll(nd);
                         selectedIds.clear();
                         selectedIds.addAll(sel);
+                        volume = vol;
                         notifyDataSetChanged();
                     }
                 }
@@ -262,7 +271,7 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     }
 
     @Override public int getItemCount() {
-        return base.getItemCount() + 2 + devices.size();
+        return base.getItemCount() + 1 + devices.size();
     }
 
     @Override public int getItemViewType(int position) {
@@ -285,12 +294,8 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         if (position == 0) { ((TransportHolder) holder).bind(); return; }
         if (position <= bc) { base.onBindViewHolder(holder, position - 1); return; }
         int e = position - bc - 1;
-        if (e == 0) {
-            ((DeviceHolder) holder).bind("本机", "this", ICON_PHONE, selectedIds.contains("this"));
-        } else {
-            Dev d = devices.get(e - 1);
-            ((DeviceHolder) holder).bind(d.name, d.id, d.kind, selectedIds.contains(d.id));
-        }
+        Dev d = devices.get(e);
+        ((DeviceHolder) holder).bind(d.name, d.id, d.kind, selectedIds.contains(d.id));
     }
 
     @Override public void onViewRecycled(RecyclerView.ViewHolder holder) {
@@ -346,12 +351,12 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
     }
 
     private final class DeviceHolder extends RecyclerView.ViewHolder {
-        final LinearLayout root;
+        final VolRow root;
         final ImageView iv;
         final TextView tv;
         final GradientDrawable bg;
 
-        DeviceHolder(LinearLayout row) {
+        DeviceHolder(VolRow row) {
             super(row);
             root = row;
             iv = (ImageView) row.getChildAt(0);
@@ -359,11 +364,12 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
             bg = (GradientDrawable) row.getBackground();
         }
 
-        void bind(final String name, final String id, int kind, boolean selected) {
+        void bind(final String name, final String id, int kind, final boolean selected) {
             tv.setText(name);
             bg.setColor(selected ? 0xFFEDEDED : 0x30FFFFFF);
             tv.setTextColor(selected ? 0xFF111111 : 0xFFFFFFFF);
             iv.setImageBitmap(icon(context, kind, selected ? 0xFF2F6BFF : 0xFFFFFFFF));
+            root.setFill(selected ? volume / 100f : 0f);
             root.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     select(id);
@@ -371,7 +377,30 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                     Log.i(TAG, "select " + id);
                 }
             });
-            if (!"this".equals(id)) {
+            if (selected) {
+                root.setOnTouchListener(new View.OnTouchListener() {
+                    private int lastLevel = -1;
+                    @Override public boolean onTouch(View v, MotionEvent ev) {
+                        int w = v.getWidth();
+                        if (w <= 0) return true;
+                        float x = ev.getX();
+                        int level = Math.round(Math.max(0f, Math.min(1f, x / w)) * 100f);
+                        int action = ev.getActionMasked();
+                        if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE) {
+                            if (level != lastLevel) {
+                                lastLevel = level;
+                                volume = level;
+                                root.setFill(level / 100f);
+                                requestVolume(level, false);
+                            }
+                        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                            requestVolume(level, true);
+                        }
+                        return true;
+                    }
+                });
+            } else {
+                root.setOnTouchListener(null);
                 root.setOnLongClickListener(new View.OnLongClickListener() {
                     @Override public boolean onLongClick(View v) {
                         toggleGroup(id);
@@ -379,8 +408,6 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
                         return true;
                     }
                 });
-            } else {
-                root.setOnLongClickListener(null);
             }
         }
     }
@@ -439,8 +466,45 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         }, 350);
     }
 
-    private static LinearLayout newRow(Context ctx) {
-        LinearLayout row = new LinearLayout(ctx);
+    private void requestVolume(final int level, boolean force) {
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!force && now - lastVolumeAt < 60) return;
+        lastVolumeAt = now;
+        worker.post(new Runnable() {
+            @Override public void run() {
+                try {
+                    Bundle b = new Bundle();
+                    b.putInt("level", level);
+                    context.getContentResolver().call(HUB, "volume", null, b);
+                } catch (Throwable t) { Log.w(TAG, "volume call failed", t); }
+            }
+        });
+    }
+
+    private static final class VolRow extends LinearLayout {
+        private float fill = 0f;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        VolRow(Context ctx) {
+            super(ctx);
+            fillPaint.setColor(0x332F6BFF);
+        }
+
+        void setFill(float f) {
+            fill = Math.max(0f, Math.min(1f, f));
+            invalidate();
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas) {
+            if (fill > 0.001f) {
+                canvas.drawRect(0f, 0f, getWidth() * fill, getHeight(), fillPaint);
+            }
+            super.dispatchDraw(canvas);
+        }
+    }
+
+    private static VolRow newRow(Context ctx) {
+        VolRow row = new VolRow(ctx);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(ctx, 16), 0, dp(ctx, 16), 0);
@@ -451,6 +515,7 @@ public class MergedAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder>
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(ctx, 26));
         row.setBackground(bg);
+        row.setClipToOutline(true);
         ImageView iv = new ImageView(ctx);
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24));
         ilp.rightMargin = dp(ctx, 14);

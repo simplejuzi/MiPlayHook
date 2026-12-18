@@ -18,6 +18,9 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -72,13 +75,45 @@ public class HookEntry extends XposedModule {
                             try {
                                 int stream = ((Number) chain.getArg(0)).intValue();
                                 int index = ((Number) chain.getArg(1)).intValue();
-                                if (stream == 3) notifyVolumeKey(index);
+                                if (stream == 3) scheduleVolumeKey(index);
                             } catch (Throwable t) { Log.w(TAG, "volume notify", t); }
                             return r;
                         }
                     });
             } catch (Throwable t) {
                 Log.w(TAG, "volume hook failed: " + t);
+            }
+
+            try {
+                Class<?> vol2 = Class.forName("com.android.systemui.volume.VolumeDialogControllerImpl", false, cl);
+                hook(vol2.getDeclaredMethod("setStreamVolume", int.class, int.class, boolean.class))
+                    .intercept(new XposedInterface.Hooker() {
+                        @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                            Object r = chain.proceed();
+                            try {
+                                int stream = ((Number) chain.getArg(0)).intValue();
+                                int index = ((Number) chain.getArg(1)).intValue();
+                                if (stream == 3) scheduleVolumeKey(index);
+                            } catch (Throwable t) { Log.w(TAG, "volume slider notify", t); }
+                            return r;
+                        }
+                    });
+            } catch (Throwable t) {
+                Log.w(TAG, "setStreamVolume hook failed: " + t);
+            }
+
+            // page height: add room for extra rows when many devices
+            try {
+                Class<?> ctl0 = Class.forName("com.oplus.systemui.media.output.OplusMediaOutputPageController", false, cl);
+                hook(ctl0.getDeclaredMethod("customHeight")).intercept(new XposedInterface.Hooker() {
+                    @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        Object r = chain.proceed();
+                        int h = (r instanceof Number) ? ((Number) r).intValue() : 0;
+                        return Integer.valueOf(h + extraPanelHeightPx());
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "height hook failed: " + t);
             }
 
             // tapping a native speaker / bluetooth row -> stop MiPlay cast
@@ -174,6 +209,39 @@ public class HookEntry extends XposedModule {
             if (app instanceof Context) return (Context) app;
         } catch (Throwable ignored) {}
         return null;
+    }
+
+    private static final Handler sMain = new Handler(Looper.getMainLooper());
+    private static int sPendingVolume = -1;
+    private static final Runnable sVolumeRunnable = new Runnable() {
+        @Override public void run() {
+            int idx = sPendingVolume;
+            if (idx >= 0) notifyVolumeKey(idx);
+        }
+    };
+
+    private static int extraPanelHeightPx() {
+        Context c = currentContext();
+        if (c == null) return 0;
+        int count = 0;
+        try {
+            Bundle b = c.getContentResolver().call(
+                    Uri.parse("content://com.cozyting.miplay.hook.hub"), "devices", null, null);
+            String json = b == null ? null : b.getString("json");
+            if (json != null) {
+                JSONObject o = new JSONObject(json);
+                JSONArray a = o.optJSONArray("devices");
+                if (a != null) count = a.length();
+            }
+        } catch (Throwable ignored) {}
+        int extraRows = 1 + Math.min(2, Math.max(0, count - 2));
+        return Math.round(extraRows * 56f * c.getResources().getDisplayMetrics().density);
+    }
+
+    private static void scheduleVolumeKey(int index) {
+        sPendingVolume = index;
+        sMain.removeCallbacks(sVolumeRunnable);
+        sMain.postDelayed(sVolumeRunnable, 150);
     }
 
     private static void notifyVolumeKey(final int index) {

@@ -13,10 +13,11 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -45,7 +46,6 @@ public class HostActivity extends Activity {
     private TextView status;
 
     private static final class Step {
-        TextView title;
         TextView state;
         Button btn;
     }
@@ -56,90 +56,130 @@ public class HostActivity extends Activity {
         getWindow().setNavigationBarColor(BG);
         CastManager.get().init(getApplicationContext());
 
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(BG);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(18), dp(26), dp(18), dp(30));
+        root.setBackgroundColor(BG);
+        root.setPadding(dp(16), dp(22), dp(16), dp(16));
+        root.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         TextView header = new TextView(this);
         header.setText("MiPlayHook");
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 26);
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 23);
         header.setTextColor(TXT);
         header.setTypeface(Typeface.DEFAULT_BOLD);
         root.addView(header);
 
         TextView sub = new TextView(this);
         sub.setText("妙播 · 首次设置");
-        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         sub.setTextColor(SUB);
-        sub.setPadding(0, dp(6), 0, dp(18));
+        sub.setPadding(0, dp(4), 0, dp(14));
         root.addView(sub);
 
-        addStep(root, 0, "通知权限", "用于常驻后台服务通知", "去开启", new View.OnClickListener() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable cg = new GradientDrawable();
+        cg.setColor(CARD);
+        cg.setCornerRadius(dp(16));
+        card.setBackground(cg);
+        card.setPadding(dp(14), dp(6), dp(14), dp(6));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        card.setLayoutParams(clp);
+
+        addRow(card, 0, "通知权限", "未开启（可选）", "开启", new View.OnClickListener() {
             @Override public void onClick(View v) { askNotification(); }
         });
-        addStep(root, 1, "忽略电池优化", "防止投送时被系统清理", "去设置", new View.OnClickListener() {
+        addRow(card, 1, "电池优化", "未设置", "设置", new View.OnClickListener() {
             @Override public void onClick(View v) { askBattery(); }
         });
-        addStep(root, 2, "Root 权限", "音频采集需要 Magisk 授权", "授权 Root", new View.OnClickListener() {
+        addRow(card, 2, "Root 权限", "未授权", "授权", new View.OnClickListener() {
             @Override public void onClick(View v) { checkRoot(true); }
         });
-        addStep(root, 3, "LSPosed 模块", "在 LSPosed 启用本模块并勾选「系统界面」，然后重启手机", "打开 LSPosed", new View.OnClickListener() {
+        addRow(card, 3, "LSPosed 模块", "未生效", "打开", new View.OnClickListener() {
             @Override public void onClick(View v) { openLsposed(); }
         });
-        addStep(root, 4, "启动后台服务", "前面全部完成后才能启动", "启动服务", new View.OnClickListener() {
+        addRow(card, 4, "后台服务", "未启动", "启动", new View.OnClickListener() {
             @Override public void onClick(View v) { startHub(); }
         });
+        root.addView(card);
+
+        View spacer = new View(this);
+        root.addView(spacer, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        status = new TextView(this);
+        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        status.setTextColor(SUB);
+        status.setLineSpacing(0, 1.2f);
+        status.setPadding(0, dp(10), 0, dp(10));
+        root.addView(status);
 
         Button restart = outlineButton("重启系统界面（SystemUI）");
         restart.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { restartSystemUi(); }
         });
         LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(46));
-        rlp.topMargin = dp(4);
-        rlp.bottomMargin = dp(14);
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44));
         restart.setLayoutParams(rlp);
         root.addView(restart);
 
-        status = new TextView(this);
-        status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        status.setTextColor(SUB);
-        status.setLineSpacing(0, 1.2f);
-        root.addView(status);
-
-        sv.addView(root);
-        setContentView(sv);
-
+        setContentView(root);
         checkRoot(false);
         schedule();
     }
 
-    private LinearLayout card() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(CARD);
-        g.setCornerRadius(dp(16));
-        box.setBackground(g);
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
-        box.setLayoutParams(lp);
-        return box;
+    private void addRow(LinearLayout card, int i, String title, String defaultState, String btnText,
+                        View.OnClickListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(9), 0, dp(9));
+
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setLayoutParams(new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView tv = new TextView(this);
+        tv.setText(title);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        tv.setTextColor(TXT);
+        left.addView(tv);
+        TextView st = new TextView(this);
+        st.setText(defaultState);
+        st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        st.setTextColor(SUB);
+        left.addView(st);
+        row.addView(left);
+
+        Button b = smallOutlineButton(btnText);
+        b.setOnClickListener(l);
+        row.addView(b);
+
+        Step s = new Step();
+        s.state = st;
+        s.btn = b;
+        steps[i] = s;
+        card.addView(row);
     }
 
-    private Button primaryButton(String text) {
+    private Button smallOutlineButton(String text) {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        b.setPadding(dp(10), dp(9), dp(10), dp(9));
-        b.setTextColor(0xFF7D8590);
-        b.setBackground(bgRounded(DIS, 12));
-        b.setEnabled(false);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        b.setTextColor(BLUE);
+        b.setPadding(0, 0, 0, 0);
+        b.setMinWidth(0);
+        b.setMinHeight(0);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0x00000000);
+        g.setCornerRadius(dp(10));
+        g.setStroke(dp(1), BLUE);
+        b.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(70), dp(34));
+        b.setLayoutParams(lp);
         return b;
     }
 
@@ -167,36 +207,8 @@ public class HostActivity extends Activity {
 
     private void styleButton(Button b, boolean enabled) {
         b.setEnabled(enabled);
-        b.setBackground(bgRounded(enabled ? BLUE : DIS, 12));
+        b.setBackground(bgRounded(enabled ? BLUE : DIS, 10));
         b.setTextColor(enabled ? 0xFFFFFFFF : 0xFF7D8590);
-    }
-
-    private void addStep(LinearLayout root, int i, String title, String desc, String btnText,
-                         View.OnClickListener l) {
-        LinearLayout box = card();
-        Step s = new Step();
-        s.title = new TextView(this);
-        s.title.setText(title);
-        s.title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        s.title.setTextColor(TXT);
-        box.addView(s.title);
-        TextView d = new TextView(this);
-        d.setText(desc);
-        d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        d.setTextColor(SUB);
-        d.setPadding(0, dp(4), 0, dp(2));
-        box.addView(d);
-        s.state = new TextView(this);
-        s.state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        s.state.setPadding(0, dp(4), 0, dp(8));
-        box.addView(s.state);
-        Button btn = primaryButton(btnText);
-        styleButton(btn, true);
-        btn.setOnClickListener(l);
-        box.addView(btn);
-        steps[i] = s;
-        steps[i].btn = btn;
-        root.addView(box);
     }
 
     private void schedule() {
@@ -222,10 +234,7 @@ public class HostActivity extends Activity {
         } catch (Throwable t) { return false; }
     }
 
-    private void setStep(int i, boolean ok) {
-        Step s = steps[i];
-        if (s == null) return;
-        s.state.setText(ok ? "✓ 已完成" : "○ 未完成");
+    private void stateColor(Step s, boolean ok) {
         s.state.setTextColor(ok ? GREEN : SUB);
     }
 
@@ -234,7 +243,7 @@ public class HostActivity extends Activity {
         boolean b = batteryOk();
         boolean r = rootChecked && rootOk;
         boolean m = CastManager.get().isModuleAlive();
-        boolean ready = n && b && r && m;
+        boolean ready = b && r && m;
         boolean svc = CastManager.get().isServiceRunning();
         if (ready && !CastManager.get().isSetupDone()) CastManager.get().markSetupDone();
         if (!ready) autoStarted = false;
@@ -243,13 +252,19 @@ public class HostActivity extends Activity {
             autoStarted = true;
             startServiceOnly();
         }
-        setStep(0, n);
-        setStep(1, b);
-        setStep(2, r);
-        setStep(3, m);
-        setStep(4, ready && svc);
+
+        steps[0].state.setText(n ? "已开启" : "未开启（可选）");
+        stateColor(steps[0], n);
+        steps[1].state.setText(b ? "已忽略" : "未设置");
+        stateColor(steps[1], b);
+        steps[2].state.setText(r ? "已授权" : "未授权");
+        stateColor(steps[2], r);
+        steps[3].state.setText(m ? "已生效" : "未生效");
+        stateColor(steps[3], m);
+        steps[4].state.setText(svc && ready ? "运行中" : "未启动");
+        stateColor(steps[4], svc && ready);
         styleButton(steps[4].btn, ready && !svc);
-        steps[4].btn.setText(svc && ready ? "服务运行中" : "启动服务");
+        steps[4].btn.setText(svc && ready ? "运行中" : "启动");
 
         try {
             JSONObject o = new JSONObject(CastManager.get().statusJson());
@@ -257,12 +272,10 @@ public class HostActivity extends Activity {
             int count = arr == null ? 0 : arr.length();
             boolean casting = o.optBoolean("casting", false);
             String err = o.optString("error", "");
-            StringBuilder sb = new StringBuilder();
-            sb.append("已发现设备 ").append(count).append(" 台  ·  ")
-              .append(casting ? "投送中" : "未投送").append("  ·  服务")
-              .append(svc ? "运行中" : "未运行");
-            if (!err.isEmpty()) sb.append("\n").append(err);
-            status.setText(sb.toString());
+            String line = "设备 " + count + " 台  ·  " + (casting ? "投送中" : "未投送")
+                    + "  ·  服务" + (svc ? "运行中" : "未运行");
+            if (!err.isEmpty()) line += "\n" + err;
+            status.setText(line);
             status.setTextColor(err.isEmpty() ? SUB : RED);
         } catch (Throwable ignored) {}
     }
@@ -355,15 +368,12 @@ public class HostActivity extends Activity {
     }
 
     private void startHub() {
-        boolean ready = notifOk() && batteryOk() && rootOk && CastManager.get().isModuleAlive();
+        boolean ready = batteryOk() && rootOk && CastManager.get().isModuleAlive();
         if (!ready) {
-            Toast.makeText(this, "请先完成前 4 步", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "请先完成必要步骤：电池优化、Root、LSPosed 模块", Toast.LENGTH_SHORT).show();
             return;
         }
-        CastManager.get().markSetupDone();
-        Intent i = new Intent(this, HostService.class);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-        else startService(i);
+        startServiceOnly();
         Toast.makeText(this, "后台服务已启动，可退出 App", Toast.LENGTH_SHORT).show();
     }
 
