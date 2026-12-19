@@ -64,17 +64,19 @@ public class HostActivity extends Activity {
     private volatile boolean autoStarted = false;
 
     private FrameLayout pageContainer;
-    private View[] pages = new View[4];
-    private TextView[] navTabs = new TextView[3];
+    private View[] pages = new View[5];
+    private TextView[] navTabs = new TextView[4];
     private int currentPage = 0;
 
-    private TextView stService, stModule, stDevices, stCast, stError;
+    private TextView stService, stModule, stDevices, stCapture, stCast, stError;
     private TextView diagResult;
     private TextView logText;
     private Switch logSwitch;
     private Switch capSwitch;
+    private Switch autoUpdateSwitch;
     private boolean switchBusy = false;
     private boolean capBusy = false;
+    private boolean autoBusy = false;
     private TextView updateStatus;
     private Button updateCheckBtn;
     private Button updateDownloadBtn;
@@ -124,9 +126,10 @@ public class HostActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
         pages[0] = buildHome();
-        pages[1] = buildIntro();
-        pages[2] = buildAbout();
-        pages[3] = buildLogs();
+        pages[1] = buildSettings();
+        pages[2] = buildIntro();
+        pages[3] = buildAbout();
+        pages[4] = buildLogs();
         for (int i = 0; i < pages.length; i++) {
             FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT);
@@ -140,8 +143,8 @@ public class HostActivity extends Activity {
         nav.setPadding(0, dp(4), 0, dp(4));
         root.addView(nav, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(54)));
-        String[] labels = { "首页", "介绍", "关于" };
-        for (int i = 0; i < 3; i++) {
+        String[] labels = { "首页", "设置", "介绍", "关于" };
+        for (int i = 0; i < 4; i++) {
             final int idx = i;
             TextView t = new TextView(this);
             t.setText(labels[i]);
@@ -159,9 +162,11 @@ public class HostActivity extends Activity {
         showPage(0);
         checkRoot(false);
         schedule();
-        h.postDelayed(new Runnable() {
-            @Override public void run() { checkUpdate(false); }
-        }, 1200);
+        if (autoUpdateEnabled()) {
+            h.postDelayed(new Runnable() {
+                @Override public void run() { checkUpdate(false); }
+            }, 1200);
+        }
     }
 
     @Override protected void onResume() {
@@ -221,6 +226,7 @@ public class HostActivity extends Activity {
         stService = statusLine(statusCard, "后台服务");
         stModule = statusLine(statusCard, "模块注入");
         stDevices = statusLine(statusCard, "发现设备");
+        stCapture = statusLine(statusCard, "采集范围");
         stCast = statusLine(statusCard, "当前输出");
         stError = new TextView(this);
         stError.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
@@ -258,7 +264,7 @@ public class HostActivity extends Activity {
         actions.setOrientation(LinearLayout.HORIZONTAL);
         Button logBtn = outlineButton("日志与检测");
         logBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showPage(3); refreshLogs(); }
+            @Override public void onClick(View v) { showPage(4); refreshLogs(); }
         });
         Button restart = outlineButton("重启系统界面");
         restart.setOnClickListener(new View.OnClickListener() {
@@ -305,6 +311,11 @@ public class HostActivity extends Activity {
                         + "3. 重启手机或点「重启系统界面」\n"
                         + "4. 播放音乐 → 下拉控制中心 → 点输出设备 → 选择妙播设备\n"
                         + "5. 再点原生「扬声器」或耳机即可切回本机"));
+        col.addView(textCard("设置说明",
+                "• 全局媒体采集：开启时手机所有 App 的媒体声音都投送给妙播设备；关闭时只投送发起投送的那个 App\n"
+                        + "• 检测日志：开启后把详细诊断日志写入应用私有文件，可在日志与检测中复制或清空\n"
+                        + "• 自动检查更新：启动时从 GitHub Releases 检查新版本，可在关于页下载安装\n"
+                        + "• 系统音量与妙播音量互相独立，妙播音量在输出面板选中的设备行内点击/拖动调节"));
         col.addView(textCard("适用环境",
                 "• ColorOS 17（OPPO / 一加 / realme）\n"
                         + "• arm64 设备，Android 10+\n"
@@ -416,6 +427,106 @@ public class HostActivity extends Activity {
         return scrollWrap(col);
     }
 
+    private boolean autoUpdateEnabled() {
+        return getSharedPreferences("miplay_host", MODE_PRIVATE).getBoolean("auto_update", true);
+    }
+
+    private void setAutoUpdateEnabled(boolean on) {
+        getSharedPreferences("miplay_host", MODE_PRIVATE).edit().putBoolean("auto_update", on).apply();
+    }
+
+    private Switch switchRow(LinearLayout card, String title, String desc, boolean checked,
+                             android.widget.CompoundButton.OnCheckedChangeListener l) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        t.setTextColor(C_TXT);
+        left.addView(t);
+        TextView d = new TextView(this);
+        d.setText(desc);
+        d.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        d.setTextColor(C_SUB);
+        left.addView(d);
+        row.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setShowText(false);
+        sw.setChecked(checked);
+        sw.setThumbTintList(ColorStateList.valueOf(C_BLUE));
+        sw.setTrackTintList(ColorStateList.valueOf(C_LINE));
+        sw.setOnCheckedChangeListener(l);
+        row.addView(sw);
+        card.addView(row);
+        return sw;
+    }
+
+    private View buildSettings() {
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(pageTitle("设置"));
+
+        LinearLayout swCard = card();
+        TextView sh = new TextView(this);
+        sh.setText("功能开关");
+        sh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        sh.setTextColor(C_SUB);
+        swCard.addView(sh);
+
+        capSwitch = switchRow(swCard, "全局媒体采集",
+                "开：所有 App（含抖音）都投送；关：只投送发起投送的 App",
+                CastManager.get().isGlobalCapture(),
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                        if (capBusy) return;
+                        CastManager.get().setGlobalCapture(on);
+                        DiagLog.log("capture", "global=" + on);
+                    }
+                });
+
+        logSwitch = switchRow(swCard, "检测日志",
+                "开启后把详细诊断日志写入应用私有文件",
+                DiagLog.isEnabled(),
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                        if (switchBusy) return;
+                        DiagLog.setEnabled(getApplicationContext(), on);
+                        DiagLog.log("diag", "log enabled=" + on);
+                    }
+                });
+
+        autoUpdateSwitch = switchRow(swCard, "自动检查更新",
+                "启动时从 GitHub Releases 检查新版本",
+                autoUpdateEnabled(),
+                new android.widget.CompoundButton.OnCheckedChangeListener() {
+                    @Override public void onCheckedChanged(android.widget.CompoundButton b, boolean on) {
+                        if (autoBusy) return;
+                        setAutoUpdateEnabled(on);
+                        if (on) checkUpdate(false);
+                    }
+                });
+        col.addView(swCard);
+
+        LinearLayout tools = card();
+        TextView th = new TextView(this);
+        th.setText("工具");
+        th.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        th.setTextColor(C_SUB);
+        tools.addView(th);
+        Button logBtn = outlineButton("日志与检测");
+        logBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showPage(4); refreshLogs(); }
+        });
+        tools.addView(logBtn, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
+        col.addView(tools);
+        return scrollWrap(col);
+    }
+
     private View buildLogs() {
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
@@ -441,73 +552,6 @@ public class HostActivity extends Activity {
         hlp.leftMargin = dp(12);
         head.addView(t, hlp);
         col.addView(head);
-
-        LinearLayout swCard = card();
-        LinearLayout swRow = new LinearLayout(this);
-        swRow.setOrientation(LinearLayout.HORIZONTAL);
-        swRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout swLeft = new LinearLayout(this);
-        swLeft.setOrientation(LinearLayout.VERTICAL);
-        TextView swT = new TextView(this);
-        swT.setText("检测日志");
-        swT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        swT.setTextColor(C_TXT);
-        swLeft.addView(swT);
-        TextView swD = new TextView(this);
-        swD.setText("开启后把详细诊断日志写入应用私有文件");
-        swD.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        swD.setTextColor(C_SUB);
-        swLeft.addView(swD);
-        swRow.addView(swLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        logSwitch = new Switch(this);
-        logSwitch.setShowText(false);
-        logSwitch.setChecked(DiagLog.isEnabled());
-        logSwitch.setThumbTintList(ColorStateList.valueOf(C_BLUE));
-        logSwitch.setTrackTintList(ColorStateList.valueOf(C_LINE));
-        logSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
-                if (switchBusy) return;
-                DiagLog.setEnabled(getApplicationContext(), isChecked);
-                DiagLog.log("diag", "log enabled=" + isChecked);
-                refreshLogs();
-            }
-        });
-        swRow.addView(logSwitch);
-        swCard.addView(swRow);
-        col.addView(swCard);
-
-        LinearLayout capCard = card();
-        LinearLayout capRow = new LinearLayout(this);
-        capRow.setOrientation(LinearLayout.HORIZONTAL);
-        capRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout capLeft = new LinearLayout(this);
-        capLeft.setOrientation(LinearLayout.VERTICAL);
-        TextView capT = new TextView(this);
-        capT.setText("全局媒体采集");
-        capT.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        capT.setTextColor(C_TXT);
-        capLeft.addView(capT);
-        TextView capD = new TextView(this);
-        capD.setText("开：所有 App（含抖音）都投送；关：只投送发起投送的 App");
-        capD.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        capD.setTextColor(C_SUB);
-        capLeft.addView(capD);
-        capRow.addView(capLeft, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        capSwitch = new Switch(this);
-        capSwitch.setShowText(false);
-        capSwitch.setChecked(CastManager.get().isGlobalCapture());
-        capSwitch.setThumbTintList(ColorStateList.valueOf(C_BLUE));
-        capSwitch.setTrackTintList(ColorStateList.valueOf(C_LINE));
-        capSwitch.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
-            @Override public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
-                if (capBusy) return;
-                CastManager.get().setGlobalCapture(isChecked);
-                DiagLog.log("capture", "global=" + isChecked);
-            }
-        });
-        capRow.addView(capSwitch);
-        capCard.addView(capRow);
-        col.addView(capCard);
 
         LinearLayout btns = new LinearLayout(this);
         btns.setOrientation(LinearLayout.HORIZONTAL);
@@ -745,22 +789,28 @@ public class HostActivity extends Activity {
         for (int i = 0; i < navTabs.length; i++) {
             navTabs[i].setTextColor(i == idx ? C_BLUE : C_SUB);
         }
-        if (idx == 3) refreshLogs();
+        if (idx == 4) refreshLogs();
+        else if (idx == 1) refreshSettings();
     }
 
     private void refreshLogs() {
         try {
             logText.setText(DiagLog.snapshot());
-            if (logSwitch != null) {
-                switchBusy = true;
-                logSwitch.setChecked(DiagLog.isEnabled());
-                switchBusy = false;
-            }
-            if (capSwitch != null) {
-                capBusy = true;
-                capSwitch.setChecked(CastManager.get().isGlobalCapture());
-                capBusy = false;
-            }
+            refreshSettings();
+        } catch (Throwable ignored) {}
+    }
+
+    private void refreshSettings() {
+        try {
+            switchBusy = true;
+            if (logSwitch != null) logSwitch.setChecked(DiagLog.isEnabled());
+            switchBusy = false;
+            capBusy = true;
+            if (capSwitch != null) capSwitch.setChecked(CastManager.get().isGlobalCapture());
+            capBusy = false;
+            autoBusy = true;
+            if (autoUpdateSwitch != null) autoUpdateSwitch.setChecked(autoUpdateEnabled());
+            autoBusy = false;
         } catch (Throwable ignored) {}
     }
 
@@ -1045,6 +1095,7 @@ public class HostActivity extends Activity {
             int count = arr == null ? 0 : arr.length();
             boolean casting = o.optBoolean("casting", false);
             String err = o.optString("error", "");
+            String captureMode = o.optString("captureMode", "");
 
             stService.setText(svc ? "运行中" : "未运行");
             stService.setTextColor(svc ? C_GREEN : C_SUB);
@@ -1052,6 +1103,8 @@ public class HostActivity extends Activity {
             stModule.setTextColor(m ? C_GREEN : C_SUB);
             stDevices.setText(count + " 台");
             stDevices.setTextColor(C_TXT);
+            stCapture.setText("single_app".equals(captureMode) ? "按 App 隔离" : "全局媒体");
+            stCapture.setTextColor(C_TXT);
 
             String activeName = "";
             JSONArray act = o.optJSONArray("activeIps");
@@ -1079,7 +1132,7 @@ public class HostActivity extends Activity {
             }
         } catch (Throwable ignored) {}
 
-        if (currentPage == 3 && logText != null) {
+        if (currentPage == 4 && logText != null) {
             String snap = DiagLog.snapshot();
             if (!snap.equals(logText.getText().toString())) logText.setText(snap);
         }
