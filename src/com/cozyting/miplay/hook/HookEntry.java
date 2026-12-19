@@ -66,26 +66,6 @@ public class HookEntry extends XposedModule {
                 Log.e(TAG, "adapter hook failed", t);
             }
 
-            // system volume keys / volume panel -> MiPlay device volume
-            try {
-                Class<?> vol = Class.forName("com.android.systemui.volume.VolumeDialogControllerImpl", false, cl);
-                hook(vol.getDeclaredMethod("onVolumeChangedW", int.class, int.class, boolean.class, boolean.class))
-                    .intercept(new XposedInterface.Hooker() {
-                        @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                            Object r = chain.proceed();
-                            try {
-                                int stream = ((Number) chain.getArg(0)).intValue();
-                                int index = ((Number) chain.getArg(1)).intValue();
-                                boolean userInitiated = Boolean.TRUE.equals(chain.getArg(2));
-                                if (stream == 3 && userInitiated) scheduleVolumeKey(index);
-                            } catch (Throwable t) { Log.w(TAG, "volume notify", t); }
-                            return r;
-                        }
-                    });
-            } catch (Throwable t) {
-                Log.w(TAG, "volume hook failed: " + t);
-            }
-
             // page height: add room for extra rows when many devices
             try {
                 Class<?> ctl0 = Class.forName("com.oplus.systemui.media.output.OplusMediaOutputPageController", false, cl);

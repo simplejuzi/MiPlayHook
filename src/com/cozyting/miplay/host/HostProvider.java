@@ -62,15 +62,7 @@ public class HostProvider extends ContentProvider {
                 int level = extras == null ? 50 : extras.getInt("level", 50);
                 out.putBoolean("ok", cm.setVolume(level));
             } else if ("volumeKey".equals(method)) {
-                int raw = extras == null ? 50 : extras.getInt("level", 50);
-                int max = 100;
-                try {
-                    AudioManager am = (AudioManager) getContext().getSystemService(Context.AUDIO_SERVICE);
-                    if (am != null) max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-                } catch (Throwable ignored) {}
-                if (max <= 0) max = 100;
-                int level = Math.max(0, Math.min(100, Math.round(raw * 100f / max)));
-                cm.setRemoteVolumeIfCasting(level);
+                // Cast volume is controlled only from the output panel device row.
                 out.putBoolean("ok", true);
             } else if ("playback".equals(method)) {
                 int state = extras == null ? -100 : extras.getInt("state", -100);
