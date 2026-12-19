@@ -76,31 +76,14 @@ public class HookEntry extends XposedModule {
                             try {
                                 int stream = ((Number) chain.getArg(0)).intValue();
                                 int index = ((Number) chain.getArg(1)).intValue();
-                                if (stream == 3) scheduleVolumeKey(index);
+                                boolean userInitiated = Boolean.TRUE.equals(chain.getArg(2));
+                                if (stream == 3 && userInitiated) scheduleVolumeKey(index);
                             } catch (Throwable t) { Log.w(TAG, "volume notify", t); }
                             return r;
                         }
                     });
             } catch (Throwable t) {
                 Log.w(TAG, "volume hook failed: " + t);
-            }
-
-            try {
-                Class<?> vol2 = Class.forName("com.android.systemui.volume.VolumeDialogControllerImpl", false, cl);
-                hook(vol2.getDeclaredMethod("setStreamVolume", int.class, int.class, boolean.class))
-                    .intercept(new XposedInterface.Hooker() {
-                        @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                            Object r = chain.proceed();
-                            try {
-                                int stream = ((Number) chain.getArg(0)).intValue();
-                                int index = ((Number) chain.getArg(1)).intValue();
-                                if (stream == 3) scheduleVolumeKey(index);
-                            } catch (Throwable t) { Log.w(TAG, "volume slider notify", t); }
-                            return r;
-                        }
-                    });
-            } catch (Throwable t) {
-                Log.w(TAG, "setStreamVolume hook failed: " + t);
             }
 
             // page height: add room for extra rows when many devices
