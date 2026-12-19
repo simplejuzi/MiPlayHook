@@ -1,6 +1,7 @@
 package com.cozyting.miplay.host;
 
 import android.app.Activity;
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.app.NotificationManager;
 import android.content.ClipData;
@@ -58,7 +59,7 @@ public class HostActivity extends Activity {
     private int C_BG, C_CARD, C_TXT, C_SUB, C_BLUE, C_GREEN, C_RED, C_DIS, C_LINE;
 
     private final Handler h = new Handler(Looper.getMainLooper());
-    private final Step[] steps = new Step[5];
+    private final Step[] steps = new Step[8];
     private volatile boolean rootChecked = false;
     private volatile boolean rootOk = false;
     private volatile boolean autoStarted = false;
@@ -243,7 +244,7 @@ public class HostActivity extends Activity {
         gTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         gTitle.setTextColor(C_SUB);
         guideCard.addView(gTitle);
-        addRow(guideCard, 0, "通知权限", "未开启（可选）", "开启", new View.OnClickListener() {
+        addRow(guideCard, 0, "通知权限", "未开启（建议开启）", "开启", new View.OnClickListener() {
             @Override public void onClick(View v) { askNotification(); }
         });
         addRow(guideCard, 1, "电池优化", "未设置", "设置", new View.OnClickListener() {
@@ -257,6 +258,15 @@ public class HostActivity extends Activity {
         });
         addRow(guideCard, 4, "后台服务", "未启动", "启动", new View.OnClickListener() {
             @Override public void onClick(View v) { startHub(); }
+        });
+        addRow(guideCard, 5, "精确闹钟", "未授权", "授权", new View.OnClickListener() {
+            @Override public void onClick(View v) { requestExactAlarm(); }
+        });
+        addRow(guideCard, 6, "后台运行 / 自启动", "需手动确认", "设置", new View.OnClickListener() {
+            @Override public void onClick(View v) { openAppSettings(); }
+        });
+        addRow(guideCard, 7, "最近任务锁定", "建议锁定", "说明", new View.OnClickListener() {
+            @Override public void onClick(View v) { showLockHelp(); }
         });
         col.addView(guideCard);
 
@@ -546,7 +556,8 @@ public class HostActivity extends Activity {
         kt.setText("划掉最近任务后，服务会尝试重启并自动恢复投送（系统强行停止除外）。建议同时完成：\n"
                 + "1. 最近任务里长按/下拉 MiPlayHook 卡片 → 锁定\n"
                 + "2. 应用设置 → 耗电管理：允许后台运行、允许自启动\n"
-                + "3. 通知权限保持开启，常驻通知不要关闭");
+                + "3. 通知权限保持开启，常驻通知不要关闭\n"
+                + "4. 允许「闹钟和提醒」（精确闹钟），服务重启会更及时");
         kt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         kt.setTextColor(C_TXT);
         kt.setLineSpacing(0, 1.25f);
@@ -1111,7 +1122,7 @@ public class HostActivity extends Activity {
             startServiceOnly();
         }
 
-        steps[0].state.setText(n ? "已开启" : "未开启（可选）");
+        steps[0].state.setText(n ? "已开启" : "未开启（建议开启）");
         steps[0].state.setTextColor(n ? C_GREEN : C_SUB);
         steps[1].state.setText(b ? "已忽略" : "未设置");
         steps[1].state.setTextColor(b ? C_GREEN : C_SUB);
@@ -1123,6 +1134,16 @@ public class HostActivity extends Activity {
         steps[4].state.setTextColor(svc && ready ? C_GREEN : C_SUB);
         styleButton(steps[4].btn, ready && !svc);
         steps[4].btn.setText(svc && ready ? "运行中" : "启动");
+
+        boolean exact = exactAlarmOk();
+        steps[5].state.setText(exact ? "已允许" : "未授权");
+        steps[5].state.setTextColor(exact ? C_GREEN : C_SUB);
+        steps[5].btn.setEnabled(!exact);
+        steps[5].btn.setText(exact ? "已允许" : "授权");
+        steps[6].state.setText("需手动确认");
+        steps[6].state.setTextColor(C_SUB);
+        steps[7].state.setText("建议锁定");
+        steps[7].state.setTextColor(C_SUB);
 
         try {
             JSONObject o = new JSONObject(CastManager.get().statusJson());
@@ -1171,6 +1192,35 @@ public class HostActivity extends Activity {
             String snap = DiagLog.snapshot();
             if (!snap.equals(logText.getText().toString())) logText.setText(snap);
         }
+    }
+
+    private boolean exactAlarmOk() {
+        if (Build.VERSION.SDK_INT < 31) return true;
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(ALARM_SERVICE);
+            if (am == null) return true;
+            Object r = AlarmManager.class.getMethod("canScheduleExactAlarms").invoke(am);
+            return Boolean.TRUE.equals(r);
+        } catch (Throwable t) { return true; }
+    }
+
+    private void requestExactAlarm() {
+        if (Build.VERSION.SDK_INT < 31) {
+            Toast.makeText(this, "当前系统无需单独授权精确闹钟", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            startActivity(new Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM",
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开精确闹钟设置，请在应用设置中手动允许", Toast.LENGTH_LONG).show();
+            openAppSettings();
+        }
+    }
+
+    private void showLockHelp() {
+        Toast.makeText(this, "打开最近任务 → 找到 MiPlayHook 卡片 → 长按或下拉 → 锁定。锁定后划掉不会杀掉服务。",
+                Toast.LENGTH_LONG).show();
     }
 
     private void askNotification() {
