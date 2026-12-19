@@ -329,8 +329,9 @@ public class HostActivity extends Activity {
                         + "• ColorOS 升级后类名变化可能导致 hook 失效\n"
                         + "• 多设备同步与真实音箱完整流程仍在验证中"));
         col.addView(textCard("二改与致谢",
-                "本项目由酷安作者「再多多吃一口饭」基于 CozyTing（窝爱听）二改：\n"
+                "本项目由酷安作者「再多吃一口饭」基于 CozyTing（窝爱听）二改：\n"
                         + "原作者：JasirVoriya\n仓库：" + UPSTREAM + "\n"
+                        + "酷安主页：https://www.coolapk.com/u/2456761\n"
                         + "沿用了 CozyTing 的 MiPlay 协议核心（libcozyting_core.so）与采集 helper，"
                         + "协议流程参考其实现。在此基础上增加了 ColorOS 媒体输出面板注入、宿主 App、"
                         + "权限引导、日志与检测、播放控制、音量映射、自动启动等功能。\n"
@@ -359,9 +360,18 @@ public class HostActivity extends Activity {
         h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         h.setTextColor(C_SUB);
         c2.addView(h);
-        c2.addView(aboutLine("二改作者（酷安）", "再多多吃一口饭"));
+        c2.addView(aboutLine("二改作者（酷安）", "再多吃一口饭"));
         c2.addView(aboutLine("原项目", "CozyTing（窝爱听）"));
         c2.addView(aboutLine("原作者", "JasirVoriya"));
+        TextView cool = new TextView(this);
+        cool.setText("酷安主页：\nhttps://www.coolapk.com/u/2456761");
+        cool.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        cool.setTextColor(C_BLUE);
+        cool.setPadding(0, dp(6), 0, dp(4));
+        cool.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openUrl("https://www.coolapk.com/u/2456761"); }
+        });
+        c2.addView(cool);
         TextView link = new TextView(this);
         link.setText("上游仓库：\n" + UPSTREAM);
         link.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -382,7 +392,7 @@ public class HostActivity extends Activity {
             @Override public void onClick(View v) { openUrl(REPO_URL); }
         });
         c2.addView(repo);
-        c2.addView(smallText("二改说明：本项目由酷安作者「再多多吃一口饭」基于 JasirVoriya 的 "
+        c2.addView(smallText("二改说明：本项目由酷安作者「再多吃一口饭」基于 JasirVoriya 的 "
                 + "CozyTing（https://github.com/JasirVoriya/cozyting）二改开发。"
                 + "沿用其 MiPlay 协议核心与采集 helper，新增 ColorOS 面板注入、宿主 App、"
                 + "引导、日志、播放控制、音量映射等。遵循 AGPL-3.0-only，分发需遵守 AGPL 开源义务。"));
