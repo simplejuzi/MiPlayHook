@@ -354,6 +354,7 @@ public final class CastManager {
             if (original > 0) {
                 volume = original;
                 DiagLog.log("cast", "volume kept " + original);
+                setPhoneMediaVolume(original);
             } else {
                 int initVol = volume > 0 ? volume : 50;
                 long cur = handle;
@@ -361,6 +362,7 @@ public final class CastManager {
                     for (String ip : ips) NativeBridge.queueSetVolumeChecked(cur, ip, initVol, false);
                     volume = initVol;
                     DiagLog.log("cast", "initial volume " + initVol + " (speaker was " + original + ")");
+                    setPhoneMediaVolume(initVol);
                 }
             }
             notifyChanged();
@@ -478,6 +480,7 @@ public final class CastManager {
                         for (String ip : activeIps) NativeBridge.queueSetVolumeChecked(h, ip, level, false);
                         volume = level;
                         if (prefs != null) prefs.edit().putInt("preferred_volume", level).apply();
+                        setPhoneMediaVolume(level);
                         return true;
                     } catch (Throwable t) {
                         lastError = "volume: " + t;
@@ -514,6 +517,17 @@ public final class CastManager {
                 }
             }, "miplay-discover-ui").start();
         }
+    }
+
+    private void setPhoneMediaVolume(int level) {
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            int max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            if (max <= 0) return;
+            int idx = Math.max(0, Math.min(max, Math.round(level * max / 100f)));
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, idx, 0);
+        } catch (Throwable ignored) {}
     }
 
     private int currentMediaPercent() {
