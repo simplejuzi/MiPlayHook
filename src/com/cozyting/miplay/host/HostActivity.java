@@ -315,7 +315,8 @@ public class HostActivity extends Activity {
                 "• 全局媒体采集：开启时手机所有 App 的媒体声音都投送给妙播设备；关闭时只投送发起投送的那个 App\n"
                         + "• 检测日志：开启后把详细诊断日志写入应用私有文件，可在日志与检测中复制或清空\n"
                         + "• 自动检查更新：启动时从 GitHub Releases 检查新版本，可在关于页下载安装\n"
-                        + "• 系统音量与妙播音量互相独立，妙播音量在输出面板选中的设备行内点击/拖动调节"));
+                        + "• 系统音量与妙播音量互相独立，妙播音量在输出面板选中的设备行内点击/拖动调节\n"
+                        + "• 后台保活：设置页有 ColorOS 后台权限指引；划掉最近任务后服务会尝试重启并自动恢复投送（系统强行停止除外）"));
         col.addView(textCard("适用环境",
                 "• ColorOS 17（OPPO / 一加 / realme）\n"
                         + "• arm64 设备，Android 10+\n"
@@ -534,6 +535,30 @@ public class HostActivity extends Activity {
         tools.addView(logBtn, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(44)));
         col.addView(tools);
+
+        LinearLayout keep = card();
+        TextView kh = new TextView(this);
+        kh.setText("后台保活（ColorOS）");
+        kh.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        kh.setTextColor(C_SUB);
+        keep.addView(kh);
+        TextView kt = new TextView(this);
+        kt.setText("划掉最近任务后，服务会尝试重启并自动恢复投送（系统强行停止除外）。建议同时完成：\n"
+                + "1. 最近任务里长按/下拉 MiPlayHook 卡片 → 锁定\n"
+                + "2. 应用设置 → 耗电管理：允许后台运行、允许自启动\n"
+                + "3. 通知权限保持开启，常驻通知不要关闭");
+        kt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        kt.setTextColor(C_TXT);
+        kt.setLineSpacing(0, 1.25f);
+        kt.setPadding(0, dp(4), 0, dp(6));
+        keep.addView(kt);
+        Button appSet = outlineButton("打开应用设置");
+        appSet.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { openAppSettings(); }
+        });
+        keep.addView(appSet, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(42)));
+        col.addView(keep);
         return scrollWrap(col);
     }
 
@@ -1303,6 +1328,15 @@ public class HostActivity extends Activity {
             }
         } catch (Throwable t) {
             Toast.makeText(this, "复制失败: " + t, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void openAppSettings() {
+        try {
+            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:" + getPackageName())));
+        } catch (Throwable t) {
+            Toast.makeText(this, "无法打开应用设置", Toast.LENGTH_SHORT).show();
         }
     }
 

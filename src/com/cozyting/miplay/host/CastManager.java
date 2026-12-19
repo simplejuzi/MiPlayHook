@@ -112,6 +112,7 @@ public final class CastManager {
             try {
                 String before = cachedDevices;
                 discoverNow();
+                if (casting) saveResumeState();
                 if (!before.equals(cachedDevices)) notifyChanged();
             } catch (Throwable t) {
                 Log.w(TAG, "discover", t);
@@ -199,6 +200,74 @@ public final class CastManager {
         }
     }
 
+    private void saveResumeState() {
+        if (prefs == null) return;
+        try {
+            String csv;
+            synchronized (this) {
+                StringBuilder sb = new StringBuilder();
+                for (String s : activeIps) {
+                    if (sb.length() > 0) sb.append(',');
+                    sb.append(s);
+                }
+                csv = sb.toString();
+            }
+            prefs.edit()
+                    .putBoolean("resume_casting", casting)
+                    .putString("resume_ips", csv)
+                    .putString("resume_pkg", targetPkg)
+                    .putBoolean("resume_paused", mediaPaused)
+                    .putLong("resume_at", System.currentTimeMillis())
+                    .apply();
+        } catch (Throwable ignored) {}
+    }
+
+    public void resumeIfNeeded() {
+        if (ctx == null || prefs == null) return;
+        synchronized (this) {
+            if (casting) return;
+        }
+        if (!prefs.getBoolean("resume_casting", false)) return;
+        long at = prefs.getLong("resume_at", 0);
+        if (at > 0 && System.currentTimeMillis() - at > 15 * 60 * 1000L) {
+            prefs.edit().putBoolean("resume_casting", false).apply();
+            return;
+        }
+        String csv = prefs.getString("resume_ips", "");
+        final Set<String> ips = new LinkedHashSet<String>();
+        if (csv != null) {
+            for (String s : csv.split(",")) {
+                s = s.trim();
+                if (!s.isEmpty()) ips.add(s);
+            }
+        }
+        if (ips.isEmpty()) {
+            prefs.edit().putBoolean("resume_casting", false).apply();
+            return;
+        }
+        String pkg = prefs.getString("resume_pkg", "");
+        int uid = -1;
+        if (!globalCapture && pkg != null && !pkg.isEmpty()) {
+            try { uid = ctx.getPackageManager().getApplicationInfo(pkg, 0).uid; } catch (Throwable ignored) {}
+        }
+        final int seq;
+        synchronized (this) {
+            seq = ++sessionSeq;
+            casting = true;
+            activeIps.clear();
+            activeIps.addAll(ips);
+            targetUid = uid;
+            targetPkg = pkg == null ? "" : pkg;
+            mediaPaused = prefs.getBoolean("resume_paused", false);
+            reconnectCount = 0;
+            lastError = "";
+        }
+        DiagLog.log("cast", "resume after service restart ips=" + csv + " pkg=" + pkg);
+        new Thread(new Runnable() {
+            @Override public void run() { startCast(ips, seq); }
+        }, "miplay-resume").start();
+    }
+
     public String statusJson() {
         try {
             JSONObject o = new JSONObject();
@@ -272,6 +341,7 @@ public final class CastManager {
             reconnectCount = 0;
             lastError = "";
         }
+        saveResumeState();
         new Thread(new Runnable() {
             @Override public void run() { startCast(ips, seq); }
         }, "miplay-cast").start();
@@ -292,6 +362,7 @@ public final class CastManager {
                     try { NativeBridge.queueAddReceiver(h, id); } catch (Throwable ignored) {}
                     activeIps.add(id);
                 }
+                saveResumeState();
                 notifyChanged();
                 return;
             }
@@ -363,6 +434,8 @@ public final class CastManager {
                     DiagLog.log("cast", "initial volume " + initVol + " (speaker was " + original + ")");
                 }
             }
+            saveResumeState();
+            if (ctx != null) ServiceKeeper.schedule(ctx, 60000);
             notifyChanged();
         } catch (Throwable t) {
             Log.e(TAG, "cast failed", t);
@@ -442,6 +515,8 @@ public final class CastManager {
             enc = encoder; encoder = null;
             h = handle; handle = 0;
         }
+        if (prefs != null) prefs.edit().putBoolean("resume_casting", false).apply();
+        ServiceKeeper.cancel(ctx);
         if (cap != null) { cap.stop(); cap.await(800); }
         if (h != 0) { try { NativeBridge.stop(h); } catch (Throwable ignored) {} }
         if (enc != null) enc.release();

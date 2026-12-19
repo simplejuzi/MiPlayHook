@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.cozyting.miplay.hook"
-    android:versionCode="37"
-    android:versionName="0.13.5">
+    android:versionCode="38"
+    android:versionName="0.14.0">
     <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="30"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
@@ -23,7 +24,7 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <service android:name="com.cozyting.miplay.host.HostService" android:exported="false"/>
+        <service android:name="com.cozyting.miplay.host.HostService" android:exported="false" android:stopWithTask="false"/>
         <provider android:name="com.cozyting.miplay.host.HostProvider"
             android:authorities="com.cozyting.miplay.hook.hub" android:exported="true"/>
         <receiver android:name="com.cozyting.miplay.host.BootReceiver" android:exported="true">
@@ -34,5 +35,6 @@
             </intent-filter>
         </receiver>
         <receiver android:name="com.cozyting.miplay.host.InstallResultReceiver" android:exported="true"/>
+        <receiver android:name="com.cozyting.miplay.host.KeepAliveReceiver" android:exported="false"/>
     </application>
 </manifest>
